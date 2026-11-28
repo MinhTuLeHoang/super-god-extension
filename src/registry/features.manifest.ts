@@ -1,0 +1,15 @@
+import type { FeatureManifest } from './types';
+import { sortTabsManifest } from '@/features/sort-tabs/manifest';
+import { quickNoteManifest } from '@/features/quick-note/manifest';
+import { settingsManifest } from '@/features/settings/manifest';
+
+/**
+ * O(1) Cold Start Registry:
+ * ONLY aggregate feature manifests (JSON metadata + dynamic import() loaders).
+ * NEVER statically import feature implementations or heavy libraries.
+ */
+export const featureRegistry: FeatureManifest[] = [
+  sortTabsManifest,
+  quickNoteManifest,
+  settingsManifest,
+];
