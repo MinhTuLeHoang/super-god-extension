@@ -34,6 +34,7 @@ on run argv
   using terms from application "Microsoft Edge"
     tell application browserName
       set extTab to missing value
+      set tempWin to missing value
 
       repeat with w in windows
         set tabList to tabs of w
@@ -48,9 +49,9 @@ on run argv
       end repeat
 
       if extTab is missing value then
-        set helperWin to make new window with properties {bounds:{-1000, -1000, -900, -900}}
-        set minimized of helperWin to true
-        set extTab to active tab of helperWin
+        set tempWin to make new window with properties {bounds:{0, 0, 1, 1}}
+        set minimized of tempWin to true
+        set extTab to active tab of tempWin
         set URL of extTab to (extScheme & "://extensions/?id=" & extId)
         delay 0.8
       end if
@@ -63,6 +64,10 @@ on run argv
         if res starts with "RELOADED" then exit repeat
         delay 0.4
       end repeat
+
+      if tempWin is not missing value then
+        close tempWin
+      end if
 
       return res
     end tell
