@@ -3,6 +3,7 @@ import { sortTabsManifest } from '@/features/sort-tabs/manifest';
 import { quickNoteManifest } from '@/features/quick-note/manifest';
 import { settingsManifest } from '@/features/settings/manifest';
 import { autoClickManifest } from '@/features/auto-click/manifest';
+import { qrGeneratorManifest } from '@/features/qr-generator/manifest';
 
 /**
  * O(1) Cold Start Registry:
@@ -13,5 +14,6 @@ export const featureRegistry: FeatureManifest[] = [
   sortTabsManifest,
   quickNoteManifest,
   autoClickManifest,
+  qrGeneratorManifest,
   settingsManifest,
 ];
