@@ -1,5 +1,6 @@
 import type { SwRequest, SwResponse } from '@/platform/messaging';
 import { sortAllTabs } from './actions/sortTabs';
+import { toggleAutoClickFloatMenu } from './actions/autoClick';
 
 type LaunchMode = 'popup' | 'centered-window' | 'side-panel';
 type ActionHandler = (payload?: unknown) => Promise<SwResponse>;
@@ -15,6 +16,24 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
       ok: true,
       message: `Sorted ${sortedCount} tab(s) across ${windowCount} window(s)`,
     };
+  },
+  'auto-click': async () => {
+    const win = await chrome.windows.getLastFocused({
+      windowTypes: ['normal'],
+      populate: true,
+    });
+    const activeTab = win?.tabs?.find((t) => t.active);
+    if (!activeTab?.id) {
+      return { ok: false, message: 'No active browser tab found' };
+    }
+    if (!activeTab.url || /^(chrome|edge|about|chrome-extension):/i.test(activeTab.url)) {
+      return { ok: false, message: 'Auto Click cannot run on browser internal pages' };
+    }
+    await chrome.scripting.executeScript({
+      target: { tabId: activeTab.id },
+      func: toggleAutoClickFloatMenu,
+    });
+    return { ok: true, message: 'Auto Click menu toggled' };
   },
 };
 

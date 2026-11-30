@@ -2,6 +2,7 @@ import type { FeatureManifest } from './types';
 import { sortTabsManifest } from '@/features/sort-tabs/manifest';
 import { quickNoteManifest } from '@/features/quick-note/manifest';
 import { settingsManifest } from '@/features/settings/manifest';
+import { autoClickManifest } from '@/features/auto-click/manifest';
 
 /**
  * O(1) Cold Start Registry:
@@ -11,5 +12,6 @@ import { settingsManifest } from '@/features/settings/manifest';
 export const featureRegistry: FeatureManifest[] = [
   sortTabsManifest,
   quickNoteManifest,
+  autoClickManifest,
   settingsManifest,
 ];

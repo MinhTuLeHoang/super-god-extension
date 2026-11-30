@@ -127,8 +127,8 @@ export function AppShell() {
           actionId: feature.actionId ?? feature.id,
         });
         notify(res.message ?? `${feature.title} completed`, res.ok ? 'success' : 'error');
-        if (res.ok && settings().autoCloseAfterAction) {
-          window.setTimeout(() => closeShellSurface(), 350);
+        if (res.ok && (settings().autoCloseAfterAction || feature.id === 'auto-click')) {
+          window.setTimeout(() => closeShellSurface(), feature.id === 'auto-click' ? 120 : 350);
         }
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Action failed', 'error');
