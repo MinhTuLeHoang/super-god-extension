@@ -1,7 +1,7 @@
 import type { SwRequest, SwResponse } from '@/platform/messaging';
 import { sortAllTabs } from './actions/sortTabs';
 
-type LaunchMode = 'normal' | 'centered-window' | 'side-panel';
+type LaunchMode = 'popup' | 'centered-window' | 'side-panel';
 type ActionHandler = (payload?: unknown) => Promise<SwResponse>;
 
 const SETTINGS_CONFIG_KEY = 'feat:settings:config';
@@ -43,9 +43,9 @@ async function getLaunchMode(): Promise<LaunchMode> {
     if (cfg?.launchMode === 'centered-window' || cfg?.launchMode === 'side-panel') {
       return cfg.launchMode;
     }
-    return 'normal';
+    return 'popup';
   } catch {
-    return 'normal';
+    return 'popup';
   }
 }
 
@@ -53,7 +53,7 @@ async function syncLaunchBehavior(mode?: LaunchMode): Promise<void> {
   try {
     const resolved = mode ?? (await getLaunchMode());
     await chrome.action.setPopup({
-      popup: resolved === 'normal' ? 'shell/popup.html' : '',
+      popup: resolved === 'popup' ? 'shell/popup.html' : '',
     });
     await chrome.sidePanel.setPanelBehavior({
       openPanelOnActionClick: resolved === 'side-panel',
@@ -70,7 +70,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   const cfgChange = changes[SETTINGS_CONFIG_KEY];
   if (cfgChange) {
     const nextCfg = cfgChange.newValue as { launchMode?: LaunchMode } | undefined;
-    void syncLaunchBehavior(nextCfg?.launchMode ?? 'normal');
+    void syncLaunchBehavior(nextCfg?.launchMode ?? 'popup');
   }
 });
 

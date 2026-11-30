@@ -4,6 +4,7 @@ import '@/shell/styles/app.css';
 import { featureRegistry } from '@/registry/features.manifest';
 import type { FeatureComponent, FeatureManifest } from '@/registry/types';
 import { AppShell } from '@/shell/AppShell';
+import { Toast } from '@/components/Toast';
 
 function SidePanelHost() {
   const [manifest, setManifest] = createSignal<FeatureManifest | null>(null);
@@ -56,8 +57,9 @@ function SidePanelHost() {
     }
   });
 
-  const notify = (msg: string) => {
+  const notify = (msg: string, type: 'info' | 'success' | 'error' = 'info') => {
     setToast(msg);
+    void type;
     window.setTimeout(() => setToast(null), 2400);
   };
 
@@ -105,13 +107,10 @@ function SidePanelHost() {
             </Suspense>
           </ErrorBoundary>
         </main>
-        <Show when={toast()}>
-          {(msg) => (
-            <div class="fixed right-3 bottom-3 left-3 rounded-lg border border-[#00f3ff]/40 bg-[#111827] px-3 py-2 text-xs text-slate-100 shadow-lg">
-              {msg()}
-            </div>
-          )}
-        </Show>
+        <Toast
+          toast={toast() ? { message: toast()!, type: 'info' } : null}
+          class="fixed bottom-3"
+        />
       </div>
     </Show>
   );
