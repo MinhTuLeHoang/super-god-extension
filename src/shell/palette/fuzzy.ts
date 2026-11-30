@@ -7,33 +7,84 @@ const PREFIX_CATEGORY_MAP: Record<string, FeatureCategory> = {
 };
 
 /**
- * Fast fuzzy score: returns > 0 if all query chars appear in order in target.
- * Higher score = tighter / earlier match.
+ * Strips Vietnamese diacritics, converts đ/Đ -> d, and lowercases.
  */
-function scoreText(query: string, target: string): number {
-  if (!query) return 1;
-  const q = query.toLowerCase();
-  const t = target.toLowerCase();
+export function normalizeText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .trim();
+}
 
+/**
+ * Damerau-Levenshtein distance (supports insertion, deletion, substitution, and adjacent swap).
+ */
+function editDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  let prev: number[] = [];
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    const curr = [i];
+    for (let j = 1; j <= n; j++) {
+      curr[j] =
+        a[i - 1] === b[j - 1]
+          ? prev[j - 1]
+          : 1 + Math.min(prev[j], curr[j - 1], prev[j - 1]);
+    }
+    prev = curr;
+  }
+  return prev[n];
+}
+
+/**
+ * Typo-tolerant fuzzy score on normalized strings.
+ * Combines exact/substring, ordered subsequence, and Damerau-Levenshtein matching.
+ */
+function scoreText(q: string, rawTarget: string): number {
+  if (!q) return 1;
+  const t = normalizeText(rawTarget);
+  if (!t) return 0;
+
+  // 1. Exact prefix or substring match
   const exactIdx = t.indexOf(q);
   if (exactIdx === 0) return 100 + q.length;
   if (exactIdx > 0) return 60 + q.length - exactIdx * 0.2;
 
+  // 2. Ordered subsequence match (e.g. "qn" -> "quick note")
   let qi = 0;
-  let score = 0;
+  let seqScore = 0;
   let consecutive = 0;
 
   for (let ti = 0; ti < t.length && qi < q.length; ti++) {
     if (t[ti] === q[qi]) {
       consecutive += 1;
-      score += 5 + consecutive * 3;
+      seqScore += 5 + consecutive * 3;
       qi++;
     } else {
       consecutive = 0;
     }
   }
 
-  return qi === q.length ? score : 0;
+  if (qi === q.length) return seqScore;
+
+  // 3. Typo-tolerant edit distance match against full target or individual words
+  if (q.length < 3) return 0;
+
+  const maxDist = q.length < 5 ? 1 : 2;
+  let bestScore = 0;
+
+  for (const cand of [t, ...t.split(' ')]) {
+    if (!cand || Math.abs(cand.length - q.length) > maxDist) continue;
+    const dist = editDistance(q, cand);
+    if (dist <= maxDist) bestScore = Math.max(bestScore, 45 - dist * 12, 10);
+  }
+
+  return bestScore;
 }
 
 export function filterAndRankFeatures(
@@ -45,7 +96,7 @@ export function filterAndRankFeatures(
   const trimmed = rawQuery.trim();
   const prefixChar = trimmed[0];
   const categoryFilter = PREFIX_CATEGORY_MAP[prefixChar];
-  const query = categoryFilter ? trimmed.slice(1).trim() : trimmed;
+  const query = normalizeText(categoryFilter ? trimmed.slice(1) : trimmed);
 
   const pinnedSet = new Set(pinnedIds);
   const now = Date.now();

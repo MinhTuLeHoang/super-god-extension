@@ -27,9 +27,16 @@ body {
 }
 
 body.popup-body {
-  width: 500px;
-  height: 460px;
+  width: 100vw;
+  height: 100vh;
+  min-width: 500px;
+  min-height: 460px;
   overflow: hidden;
+}
+
+html:has(body.overlay-mode),
+body.overlay-mode {
+  background-color: transparent !important;
 }
 
 body.sidepanel-body {

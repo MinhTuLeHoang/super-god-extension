@@ -5,7 +5,7 @@ export const quickNoteManifest: FeatureManifest = {
   title: 'Quick Note',
   subtitle: 'Capture ideas fast with local-first storage',
   category: 'note',
-  keywords: ['note', 'write', 'capture', 'idea', 'memo'],
+  keywords: ['note', 'write', 'capture', 'idea', 'memo', 'ghi chu', 'nhap', 'luu y'],
   icon: 'note',
   color: '#00f3ff',
   mode: 'popup-view',

@@ -1,4 +1,4 @@
-import { ErrorBoundary, Show, Suspense, createSignal, lazy, onMount } from 'solid-js';
+import { ErrorBoundary, Show, Suspense, createSignal, lazy, onCleanup, onMount } from 'solid-js';
 import { render } from 'solid-js/web';
 import '@/shell/styles/app.css';
 import { featureRegistry } from '@/registry/features.manifest';
@@ -10,7 +10,32 @@ function SidePanelHost() {
   const [ViewComp, setViewComp] = createSignal<FeatureComponent | null>(null);
   const [toast, setToast] = createSignal<string | null>(null);
 
+  const openFeatureById = (featureId: string | null) => {
+    if (!featureId) return;
+    const found = featureRegistry.find((item) => item.id === featureId);
+    if (found?.loadView) {
+      setManifest(found);
+      setViewComp(() => lazy(found.loadView!));
+    }
+  };
+
+  const handleStorageChange = (
+    changes: Record<string, chrome.storage.StorageChange>,
+    areaName: string,
+  ) => {
+    if (areaName !== 'local') return;
+    const pending = changes['shell:pendingSidePanelFeature']?.newValue as string | undefined;
+    if (pending) {
+      openFeatureById(pending);
+      void chrome.storage.local.remove('shell:pendingSidePanelFeature');
+    }
+  };
+
   onMount(async () => {
+    if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+      chrome.storage.onChanged.addListener(handleStorageChange);
+    }
+
     const params = new URLSearchParams(window.location.search);
     let featureId = params.get('feature');
 
@@ -22,12 +47,12 @@ function SidePanelHost() {
       }
     }
 
-    if (!featureId) return;
+    openFeatureById(featureId);
+  });
 
-    const found = featureRegistry.find((item) => item.id === featureId);
-    if (found?.loadView) {
-      setManifest(found);
-      setViewComp(() => lazy(found.loadView!));
+  onCleanup(() => {
+    if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
+      chrome.storage.onChanged.removeListener(handleStorageChange);
     }
   });
 

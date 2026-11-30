@@ -5,7 +5,7 @@ export const settingsManifest: FeatureManifest = {
   title: 'Settings',
   subtitle: 'Configure extension preferences and manage local storage',
   category: 'system',
-  keywords: ['settings', 'config', 'preferences', 'storage', 'clear', 'clean'],
+  keywords: ['settings', 'config', 'preferences', 'storage', 'clear', 'cai dat', 'cau hinh', 'bo nho', 'xoa'],
   icon: 'settings',
   color: '#a855f7',
   mode: 'popup-view',

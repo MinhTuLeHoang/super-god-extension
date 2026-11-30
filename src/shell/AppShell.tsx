@@ -1,8 +1,10 @@
-import { ErrorBoundary, Show, Suspense, createSignal, lazy, onMount } from 'solid-js';
+import { ErrorBoundary, Show, Suspense, createSignal, lazy, onCleanup, onMount } from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { featureRegistry } from '@/registry/features.manifest';
 import type { FeatureComponent, FeatureManifest } from '@/registry/types';
 import { sendSwMessage } from '@/platform/messaging';
+import { closeShellSurface } from '@/platform/closeSurface';
+import { createFeatureStorage } from '@/platform/storage';
 import { CommandPalette } from './palette/CommandPalette';
 import {
   type FrecencyMap,
@@ -22,24 +24,79 @@ interface ToastState {
   type: 'info' | 'success' | 'error';
 }
 
+interface ShellSettings {
+  autoCloseAfterAction: boolean;
+  defaultOpenMode: 'popup-view' | 'side-panel';
+  toastDurationMs: number;
+}
+
+const DEFAULT_SHELL_SETTINGS: ShellSettings = {
+  autoCloseAfterAction: false,
+  defaultOpenMode: 'popup-view',
+  toastDurationMs: 2400,
+};
+
+const settingsStorage = createFeatureStorage('settings');
+
 export function AppShell() {
   const [viewStack, setViewStack] = createSignal<ActiveFeatureView[]>([]);
   const [frecency, setFrecency] = createSignal<FrecencyMap>({});
   const [pinned, setPinned] = createSignal<string[]>([]);
   const [toast, setToast] = createSignal<ToastState | null>(null);
+  const [settings, setSettings] = createSignal<ShellSettings>(DEFAULT_SHELL_SETTINGS);
 
   let toastTimer: number | undefined;
+  let targetNormalWindowId: number | undefined;
+
+  const refreshNormalWindowId = async () => {
+    if (typeof chrome !== 'undefined' && chrome.windows?.getLastFocused) {
+      try {
+        const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
+        if (win?.id !== undefined) {
+          targetNormalWindowId = win.id;
+        }
+      } catch {
+        // Ignore in non-extension preview
+      }
+    }
+  };
+
+  const handleStorageChange = (
+    changes: Record<string, chrome.storage.StorageChange>,
+    areaName: string,
+  ) => {
+    if (areaName !== 'local') return;
+    const configChange = changes['feat:settings:config'];
+    if (configChange?.newValue) {
+      setSettings({
+        ...DEFAULT_SHELL_SETTINGS,
+        ...(configChange.newValue as Partial<ShellSettings>),
+      });
+    }
+  };
+
+  const storageEvents = typeof chrome !== 'undefined' ? chrome.storage?.onChanged : undefined;
 
   onMount(async () => {
-    const prefs = await loadShellPrefs();
+    const [prefs, savedSettings] = await Promise.all([
+      loadShellPrefs(),
+      settingsStorage.get<Partial<ShellSettings>>('config', {}),
+      refreshNormalWindowId(),
+    ]);
     setFrecency(prefs.frecency);
     setPinned(prefs.pinned);
+    setSettings({ ...DEFAULT_SHELL_SETTINGS, ...savedSettings });
+    storageEvents?.addListener(handleStorageChange);
+  });
+
+  onCleanup(() => {
+    storageEvents?.removeListener(handleStorageChange);
   });
 
   const notify = (message: string, type: 'info' | 'success' | 'error' = 'info') => {
     setToast({ message, type });
     if (toastTimer) window.clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => setToast(null), 2400);
+    toastTimer = window.setTimeout(() => setToast(null), settings().toastDurationMs);
   };
 
   const popView = () => {
@@ -58,7 +115,9 @@ export function AppShell() {
     const updatedFrecency = await recordFeatureUsage(feature.id, frecency());
     setFrecency(updatedFrecency);
 
-    const targetMode = overrideMode ?? feature.mode;
+    const targetMode =
+      overrideMode ??
+      (feature.id === 'settings' ? settings().defaultOpenMode : feature.mode);
 
     if (targetMode === 'instant-action') {
       try {
@@ -67,22 +126,34 @@ export function AppShell() {
           actionId: feature.actionId ?? feature.id,
         });
         notify(res.message ?? `${feature.title} completed`, res.ok ? 'success' : 'error');
+        if (res.ok && settings().autoCloseAfterAction) {
+          window.setTimeout(() => closeShellSurface(), 350);
+        }
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Action failed', 'error');
       }
       return;
     }
 
-    if (targetMode === 'side-panel') {
+    if (targetMode === 'side-panel' && !window.location.pathname.includes('sidepanel')) {
       try {
-        await chrome.storage.local.set({ 'shell:pendingSidePanelFeature': feature.id });
-        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-        if (tab?.windowId !== undefined) {
-          await chrome.sidePanel.open({ windowId: tab.windowId });
-          window.close();
+        // Write pending feature without awaiting so chrome.sidePanel.open keeps the user gesture
+        void chrome.storage.local.set({ 'shell:pendingSidePanelFeature': feature.id });
+
+        let windowId = targetNormalWindowId;
+        if (windowId === undefined) {
+          const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
+          windowId = win?.id;
+        }
+
+        if (windowId !== undefined) {
+          await chrome.sidePanel.open({ windowId });
+          closeShellSurface();
+        } else {
+          notify('No browser window found', 'error');
         }
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Failed to open Side Panel', 'error');
+        notify(err instanceof Error ? err.message : 'Side Panel failed', 'error');
       }
       return;
     }
@@ -91,7 +162,7 @@ export function AppShell() {
       try {
         const url = chrome.runtime.getURL(`sidepanel/sidepanel.html?feature=${encodeURIComponent(feature.id)}`);
         await chrome.tabs.create({ url });
-        window.close();
+        closeShellSurface();
       } catch (err) {
         notify(err instanceof Error ? err.message : 'Failed to open tab', 'error');
       }
@@ -166,7 +237,7 @@ export function AppShell() {
               <ErrorBoundary
                 fallback={(err, reset) => (
                   <div class="p-4 text-xs text-rose-300">
-                    <p class="font-semibold">Feature crashed: {err?.message ?? 'Unknown error'}</p>
+                    <p class="font-semibold">Error: {err?.message ?? 'Unknown'}</p>
                     <button
                       type="button"
                       onClick={() => {
@@ -175,7 +246,7 @@ export function AppShell() {
                       }}
                       class="mt-2 cursor-pointer rounded border border-white/10 bg-white/5 px-2.5 py-1 text-slate-200"
                     >
-                      Return to Menu
+                      Back
                     </button>
                   </div>
                 )}

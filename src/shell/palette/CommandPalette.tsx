@@ -1,5 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, onMount } from 'solid-js';
 import type { FeatureManifest } from '@/registry/types';
+import { closeShellSurface } from '@/platform/closeSurface';
 import { getIconPath } from '../icons/icons';
 import { filterAndRankFeatures } from './fuzzy';
 import type { FrecencyMap } from './frecency';
@@ -84,7 +85,7 @@ export function CommandPalette(props: CommandPaletteProps) {
         setQuery('');
         return;
       }
-      window.close();
+      closeShellSurface();
     }
   };
 

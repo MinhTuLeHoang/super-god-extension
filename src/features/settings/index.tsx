@@ -3,6 +3,7 @@ import type { FeatureViewProps } from '@/registry/types';
 import { createFeatureStorage } from '@/platform/storage';
 
 interface SettingsConfig {
+  launchMode: 'normal' | 'centered-window' | 'side-panel';
   autoCloseAfterAction: boolean;
   confirmBeforeDelete: boolean;
   defaultOpenMode: 'popup-view' | 'side-panel';
@@ -10,17 +11,65 @@ interface SettingsConfig {
 }
 
 interface StorageEntry {
+  id: string;
   key: string;
-  namespace: string;
+  source: 'chrome-local' | 'local-storage' | 'indexeddb';
+  ownerId: string;
+  ownerLabel: string;
+  bytes: number | null;
+  deletable: boolean;
+}
+
+interface OwnerGroup {
+  ownerId: string;
+  ownerLabel: string;
+  color: string;
+  totalBytes: number;
+  deletableBytes: number;
+  protectedBytes: number;
+  entries: StorageEntry[];
+}
+
+interface BarSegment {
+  id: string;
+  label: string;
+  color: string;
   bytes: number;
+  percent: number;
+}
+
+interface ChromeStorageEstimate extends StorageEstimate {
+  usageDetails?: {
+    indexedDB?: number;
+    caches?: number;
+    serviceWorkerRegistrations?: number;
+  };
 }
 
 const DEFAULT_CONFIG: SettingsConfig = {
+  launchMode: 'normal',
   autoCloseAfterAction: false,
   confirmBeforeDelete: true,
   defaultOpenMode: 'popup-view',
   toastDurationMs: 2400,
 };
+
+const PROTECTED_KEYS = new Set([
+  'feat:settings:config',
+  'shell:pinned',
+  'shell:pendingSidePanelFeature',
+]);
+
+const OWNER_COLORS: Record<string, string> = {
+  'feat:quick-note': '#00f3ff',
+  'feat:settings': '#a855f7',
+  'feat:sort-tabs': '#f59e0b',
+  shell: '#3b82f6',
+  indexeddb: '#10b981',
+  other: '#64748b',
+};
+
+const FALLBACK_PALETTE = ['#ec4899', '#14b8a6', '#f97316', '#8b5cf6'];
 
 const CHROME_LOCAL_QUOTA_BYTES = 10 * 1024 * 1024; // 10 MB in MV3
 const LOCAL_STORAGE_QUOTA_BYTES = 5 * 1024 * 1024; // ~5 MB fallback
@@ -31,16 +80,33 @@ const encoder = new TextEncoder();
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-function getNamespace(key: string): string {
+function getOwnerMeta(key: string): { ownerId: string; ownerLabel: string } {
   if (key.startsWith('feat:')) {
     const parts = key.split(':');
-    return parts.length >= 2 ? `feat:${parts[1]}` : 'feature';
+    const featId = parts[1] ?? 'unknown';
+    const label = featId
+      .split('-')
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+    return { ownerId: `feat:${featId}`, ownerLabel: label };
   }
-  if (key.startsWith('shell:')) return 'shell';
-  return 'other';
+  if (key.startsWith('shell:')) {
+    return { ownerId: 'shell', ownerLabel: 'Shell' };
+  }
+  return { ownerId: 'other', ownerLabel: 'Other' };
+}
+
+function getOwnerColor(ownerId: string): string {
+  if (OWNER_COLORS[ownerId]) return OWNER_COLORS[ownerId];
+  let hash = 0;
+  for (let i = 0; i < ownerId.length; i++) {
+    hash = (hash * 31 + ownerId.charCodeAt(i)) | 0;
+  }
+  return FALLBACK_PALETTE[Math.abs(hash) % FALLBACK_PALETTE.length];
 }
 
 function measureEntryBytes(key: string, value: unknown): number {
@@ -52,26 +118,63 @@ function isChromeStorageAvailable(): boolean {
   return typeof chrome !== 'undefined' && Boolean(chrome.storage?.local);
 }
 
+function getExtensionVersion(): string {
+  if (typeof chrome !== 'undefined' && chrome.runtime?.getManifest) {
+    return chrome.runtime.getManifest().version;
+  }
+  return 'dev';
+}
+
 export default function SettingsFeature(props: FeatureViewProps) {
   const [config, setConfig] = createSignal<SettingsConfig>(DEFAULT_CONFIG);
   const [entries, setEntries] = createSignal<StorageEntry[]>([]);
-  const [totalBytes, setTotalBytes] = createSignal(0);
-  const [quotaBytes, setQuotaBytes] = createSignal(CHROME_LOCAL_QUOTA_BYTES);
-  const [confirmClearAll, setConfirmClearAll] = createSignal(false);
-  const [pendingDeleteKey, setPendingDeleteKey] = createSignal<string | null>(null);
+  const [localBytes, setLocalBytes] = createSignal(0);
+  const [localQuotaBytes, setLocalQuotaBytes] = createSignal(CHROME_LOCAL_QUOTA_BYTES);
+  const [originBytes, setOriginBytes] = createSignal(0);
+  const [originQuotaBytes, setOriginQuotaBytes] = createSignal(0);
+  const [indexedDbBytes, setIndexedDbBytes] = createSignal(0);
+  const [confirmClearDeletable, setConfirmClearDeletable] = createSignal(false);
+  const [pendingDeleteId, setPendingDeleteId] = createSignal<string | null>(null);
+  const [shortcut, setShortcut] = createSignal<string>('Cmd+Shift+K');
+  const [hoveredSegment, setHoveredSegment] = createSignal<BarSegment | null>(null);
+
+  const loadShortcut = async () => {
+    if (typeof chrome !== 'undefined' && chrome.commands?.getAll) {
+      try {
+        const commands = await chrome.commands.getAll();
+        const actionCmd = commands.find((c) => c.name === '_execute_action');
+        setShortcut(actionCmd?.shortcut || 'Not set');
+      } catch {
+        // Ignore in non-extension preview
+      }
+    }
+  };
+
+  const openShortcutsPage = async () => {
+    if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
+      await chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });
+    }
+  };
 
   const loadStorageStats = async () => {
+    const collected: StorageEntry[] = [];
+
     if (isChromeStorageAvailable()) {
       const all = await chrome.storage.local.get(undefined);
-      const list: StorageEntry[] = Object.entries(all)
-        .map(([key, value]) => ({
+      for (const [key, value] of Object.entries(all)) {
+        const meta = getOwnerMeta(key);
+        collected.push({
+          id: `chrome-local:${key}`,
           key,
-          namespace: getNamespace(key),
+          source: 'chrome-local',
+          ownerId: meta.ownerId,
+          ownerLabel: meta.ownerLabel,
           bytes: measureEntryBytes(key, value),
-        }))
-        .sort((a, b) => b.bytes - a.bytes);
+          deletable: !PROTECTED_KEYS.has(key),
+        });
+      }
 
-      let usedBytes = list.reduce<number>((sum, item) => sum + item.bytes, 0);
+      let usedBytes = collected.reduce<number>((sum, item) => sum + (item.bytes ?? 0), 0);
       if (typeof chrome.storage.local.getBytesInUse === 'function') {
         try {
           usedBytes = await chrome.storage.local.getBytesInUse(undefined);
@@ -80,34 +183,69 @@ export default function SettingsFeature(props: FeatureViewProps) {
         }
       }
 
-      setQuotaBytes(chrome.storage.local.QUOTA_BYTES ?? CHROME_LOCAL_QUOTA_BYTES);
-      setTotalBytes(usedBytes);
-      setEntries(list);
-      return;
+      setLocalQuotaBytes(chrome.storage.local.QUOTA_BYTES ?? CHROME_LOCAL_QUOTA_BYTES);
+      setLocalBytes(usedBytes);
+    } else {
+      for (const key of Object.keys(localStorage)) {
+        const val = localStorage.getItem(key) ?? '';
+        const meta = getOwnerMeta(key);
+        collected.push({
+          id: `local-storage:${key}`,
+          key,
+          source: 'local-storage',
+          ownerId: meta.ownerId,
+          ownerLabel: meta.ownerLabel,
+          bytes: encoder.encode(key).length + encoder.encode(val).length,
+          deletable: !PROTECTED_KEYS.has(key),
+        });
+      }
+      setLocalQuotaBytes(LOCAL_STORAGE_QUOTA_BYTES);
+      setLocalBytes(collected.reduce<number>((sum, item) => sum + (item.bytes ?? 0), 0));
     }
 
-    const list: StorageEntry[] = Object.keys(localStorage)
-      .map((key) => {
-        const val = localStorage.getItem(key) ?? '';
-        return {
-          key,
-          namespace: getNamespace(key),
-          bytes: encoder.encode(key).length + encoder.encode(val).length,
-        };
-      })
-      .sort((a, b) => b.bytes - a.bytes);
+    if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+      try {
+        const estimate = (await navigator.storage.estimate()) as ChromeStorageEstimate;
+        setOriginBytes(estimate.usage ?? 0);
+        setOriginQuotaBytes(estimate.quota ?? 0);
+        setIndexedDbBytes(estimate.usageDetails?.indexedDB ?? estimate.usage ?? 0);
+      } catch {
+        setOriginBytes(0);
+        setOriginQuotaBytes(0);
+        setIndexedDbBytes(0);
+      }
+    }
 
-    setQuotaBytes(LOCAL_STORAGE_QUOTA_BYTES);
-    setTotalBytes(list.reduce<number>((sum, item) => sum + item.bytes, 0));
-    setEntries(list);
+    if (typeof indexedDB !== 'undefined' && typeof indexedDB.databases === 'function') {
+      try {
+        const dbs = await indexedDB.databases();
+        for (const db of dbs) {
+          if (!db.name) continue;
+          collected.push({
+            id: `indexeddb:${db.name}`,
+            key: db.name,
+            source: 'indexeddb',
+            ownerId: 'indexeddb',
+            ownerLabel: 'IndexedDB',
+            bytes: null,
+            deletable: true,
+          });
+        }
+      } catch {
+        // Ignore if blocked
+      }
+    }
+
+    collected.sort((a, b) => (b.bytes ?? -1) - (a.bytes ?? -1));
+    setEntries(collected);
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
-      if (pendingDeleteKey() !== null || confirmClearAll()) {
-        setPendingDeleteKey(null);
-        setConfirmClearAll(false);
+      if (pendingDeleteId() !== null || confirmClearDeletable()) {
+        setPendingDeleteId(null);
+        setConfirmClearDeletable(false);
       } else {
         props.onBack();
       }
@@ -118,7 +256,7 @@ export default function SettingsFeature(props: FeatureViewProps) {
     window.addEventListener('keydown', handleKeyDown);
     const saved = await storage.get<Partial<SettingsConfig>>('config', {});
     setConfig({ ...DEFAULT_CONFIG, ...saved });
-    await loadStorageStats();
+    await Promise.all([loadStorageStats(), loadShortcut()]);
   });
 
   onCleanup(() => {
@@ -140,54 +278,130 @@ export default function SettingsFeature(props: FeatureViewProps) {
     props.onNotify('Settings reset to defaults', 'info');
   };
 
-  const deleteStorageKey = async (key: string) => {
-    if (config().confirmBeforeDelete && pendingDeleteKey() !== key) {
-      setPendingDeleteKey(key);
-      return;
-    }
+  const deleteEntries = async (targets: StorageEntry[]) => {
+    const chromeKeys = targets.filter((t) => t.source === 'chrome-local').map((t) => t.key);
+    const localKeys = targets.filter((t) => t.source === 'local-storage').map((t) => t.key);
+    const idbNames = targets.filter((t) => t.source === 'indexeddb').map((t) => t.key);
 
-    setPendingDeleteKey(null);
-    if (isChromeStorageAvailable()) {
-      await chrome.storage.local.remove(key);
-    } else {
+    if (chromeKeys.length > 0 && isChromeStorageAvailable()) {
+      await chrome.storage.local.remove(chromeKeys);
+    }
+    for (const key of localKeys) {
       localStorage.removeItem(key);
     }
-    await loadStorageStats();
-    props.onNotify(`Deleted "${key}"`, 'info');
+    for (const name of idbNames) {
+      await new Promise<void>((resolve) => {
+        const req = indexedDB.deleteDatabase(name);
+        req.onsuccess = () => resolve();
+        req.onerror = () => resolve();
+        req.onblocked = () => resolve();
+      });
+    }
   };
 
-  const clearAllStorage = async () => {
-    if (!confirmClearAll()) {
-      setConfirmClearAll(true);
+  const removeSingleEntry = async (entry: StorageEntry) => {
+    if (!entry.deletable) return;
+
+    if (config().confirmBeforeDelete && pendingDeleteId() !== entry.id) {
+      setPendingDeleteId(entry.id);
       return;
     }
 
-    setConfirmClearAll(false);
-    setPendingDeleteKey(null);
-    if (isChromeStorageAvailable()) {
-      await chrome.storage.local.clear();
-    } else {
-      localStorage.clear();
-    }
-    setConfig(DEFAULT_CONFIG);
+    setPendingDeleteId(null);
+    await deleteEntries([entry]);
     await loadStorageStats();
-    props.onNotify('All local storage cleared', 'success');
+    props.onNotify(`Deleted "${entry.key}"`, 'info');
   };
 
-  const usagePercent = createMemo(() => {
-    const quota = quotaBytes();
-    if (quota <= 0) return 0;
-    return Math.min(100, (totalBytes() / quota) * 100);
+  const clearDeletableStorage = async () => {
+    if (!confirmClearDeletable()) {
+      setConfirmClearDeletable(true);
+      return;
+    }
+
+    setConfirmClearDeletable(false);
+    setPendingDeleteId(null);
+
+    const deletables = entries().filter((item) => item.deletable);
+    await deleteEntries(deletables);
+    await loadStorageStats();
+    props.onNotify(`Cleared ${deletables.length} deletable item(s)`, 'success');
+  };
+
+  const deletableCount = createMemo(() => entries().filter((e) => e.deletable).length);
+  const totalAllBytes = createMemo(() => localBytes() + originBytes());
+
+  const ownerGroups = createMemo<OwnerGroup[]>(() => {
+    const map = new Map<string, OwnerGroup>();
+
+    for (const entry of entries()) {
+      let group = map.get(entry.ownerId);
+      if (!group) {
+        group = {
+          ownerId: entry.ownerId,
+          ownerLabel: entry.ownerLabel,
+          color: getOwnerColor(entry.ownerId),
+          totalBytes: 0,
+          deletableBytes: 0,
+          protectedBytes: 0,
+          entries: [],
+        };
+        map.set(entry.ownerId, group);
+      }
+
+      const size = entry.bytes ?? 0;
+      group.totalBytes += size;
+      if (entry.deletable) {
+        group.deletableBytes += size;
+      } else {
+        group.protectedBytes += size;
+      }
+      group.entries.push(entry);
+    }
+
+    return Array.from(map.values()).sort((a, b) => b.totalBytes - a.totalBytes);
+  });
+
+  const barSegments = createMemo<BarSegment[]>(() => {
+    const total = totalAllBytes();
+    if (total <= 0) return [];
+
+    const segments: BarSegment[] = ownerGroups()
+      .filter((g) => g.ownerId !== 'indexeddb' && g.totalBytes > 0)
+      .map((g) => ({
+        id: g.ownerId,
+        label: g.ownerLabel,
+        color: g.color,
+        bytes: g.totalBytes,
+        percent: (g.totalBytes / total) * 100,
+      }));
+
+    if (originBytes() > 0) {
+      segments.push({
+        id: 'indexeddb-origin',
+        label: 'IndexedDB / Origin',
+        color: OWNER_COLORS.indexeddb,
+        bytes: originBytes(),
+        percent: (originBytes() / total) * 100,
+      });
+    }
+
+    return segments.sort((a, b) => b.bytes - a.bytes);
   });
 
   return (
-    <div class="flex h-full flex-col gap-3 p-3">
+    <div class="flex flex-col gap-3 p-3">
       {/* Configuration Section */}
       <section class="rounded-lg border border-white/10 bg-[#111827] p-3">
         <div class="mb-2.5 flex items-center justify-between">
-          <h2 class="text-xs font-semibold tracking-wide text-slate-200 uppercase">
-            Preferences
-          </h2>
+          <div class="flex items-center gap-2">
+            <h2 class="text-xs font-semibold tracking-wide text-slate-200 uppercase">
+              Preferences
+            </h2>
+            <span class="rounded border border-white/10 bg-[#0b0f19] px-1.5 py-0.5 font-mono text-[10px] text-[#00f3ff]">
+              v{getExtensionVersion()}
+            </span>
+          </div>
           <button
             type="button"
             onClick={resetConfig}
@@ -198,6 +412,43 @@ export default function SettingsFeature(props: FeatureViewProps) {
         </div>
 
         <div class="space-y-2.5 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <div class="font-medium text-slate-200">Global hotkey</div>
+              <div class="text-[11px] text-slate-500">Toggle extension anywhere</div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <kbd class="rounded border border-white/10 bg-[#0b0f19] px-2 py-0.5 font-mono text-[11px] text-[#00f3ff]">
+                {shortcut()}
+              </kbd>
+              <button
+                type="button"
+                onClick={openShortcutsPage}
+                class="cursor-pointer rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-white/10"
+              >
+                Change
+              </button>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <div class="font-medium text-slate-200">Launch mode</div>
+              <div class="text-[11px] text-slate-500">How extension opens</div>
+            </div>
+            <select
+              value={config().launchMode}
+              onChange={(e) =>
+                updateConfig('launchMode', e.currentTarget.value as SettingsConfig['launchMode'])
+              }
+              class="cursor-pointer rounded border border-white/10 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-[#a855f7]/60"
+            >
+              <option value="normal">Normal Popup (default)</option>
+              <option value="centered-window">Centered Window</option>
+              <option value="side-panel">Side Panel</option>
+            </select>
+          </div>
+
           <label class="flex cursor-pointer items-center justify-between gap-2">
             <div>
               <div class="font-medium text-slate-200">Auto-close after instant action</div>
@@ -226,8 +477,8 @@ export default function SettingsFeature(props: FeatureViewProps) {
 
           <div class="flex items-center justify-between gap-2">
             <div>
-              <div class="font-medium text-slate-200">Default open mode</div>
-              <div class="text-[11px] text-slate-500">Where views prefer to launch</div>
+              <div class="font-medium text-slate-200">Settings open mode</div>
+              <div class="text-[11px] text-slate-500">Where Settings page opens</div>
             </div>
             <select
               value={config().defaultOpenMode}
@@ -239,7 +490,7 @@ export default function SettingsFeature(props: FeatureViewProps) {
               }
               class="cursor-pointer rounded border border-white/10 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-[#a855f7]/60"
             >
-              <option value="popup-view">Popup View</option>
+              <option value="popup-view">Popup View (default)</option>
               <option value="side-panel">Side Panel</option>
             </select>
           </div>
@@ -260,7 +511,7 @@ export default function SettingsFeature(props: FeatureViewProps) {
               class="cursor-pointer rounded border border-white/10 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-[#a855f7]/60"
             >
               <option value={1500}>1.5s</option>
-              <option value={2400}>2.4s</option>
+              <option value={2400}>2.4s (default)</option>
               <option value={4000}>4.0s</option>
             </select>
           </div>
@@ -268,18 +519,30 @@ export default function SettingsFeature(props: FeatureViewProps) {
       </section>
 
       {/* Storage Inspector & Cleanup Section */}
-      <section class="flex min-h-0 flex-1 flex-col rounded-lg border border-white/10 bg-[#111827] p-3">
-        <div class="mb-2 flex items-center justify-between">
-          <div>
+      <section class="flex flex-col rounded-lg border border-white/10 bg-[#111827] p-3">
+        <div class="mb-3 flex items-start justify-between gap-2">
+          <div class="space-y-1">
             <h2 class="text-xs font-semibold tracking-wide text-slate-200 uppercase">
-              Storage Usage
+              Total Storage Usage
             </h2>
-            <div class="text-[11px] text-slate-400">
-              {formatBytes(totalBytes())} / {formatBytes(quotaBytes())} ({entries().length} keys)
+            <div class="text-xs font-medium text-[#00f3ff]">
+              Total: {formatBytes(totalAllBytes())} ({entries().length} items)
+            </div>
+            <div class="flex flex-col gap-0.5 text-[11px] leading-tight text-slate-400">
+              <span>
+                Local: {formatBytes(localBytes())} / {formatBytes(localQuotaBytes())}
+              </span>
+              <span>
+                IndexedDB/Origin: {formatBytes(indexedDbBytes())}
+                <Show when={originQuotaBytes() > 0}>
+                  {' '}
+                  / {formatBytes(originQuotaBytes())}
+                </Show>
+              </span>
             </div>
           </div>
 
-          <div class="flex items-center gap-1.5">
+          <div class="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={loadStorageStats}
@@ -287,63 +550,154 @@ export default function SettingsFeature(props: FeatureViewProps) {
             >
               Refresh
             </button>
-            <Show when={entries().length > 0}>
+            <Show when={deletableCount() > 0}>
               <button
                 type="button"
-                onClick={clearAllStorage}
+                onClick={clearDeletableStorage}
                 class={`cursor-pointer rounded border px-2 py-1 text-[11px] font-medium ${
-                  confirmClearAll()
+                  confirmClearDeletable()
                     ? 'border-rose-500/60 bg-rose-500/20 text-rose-200'
                     : 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
                 }`}
               >
-                {confirmClearAll() ? 'Confirm Clear All' : 'Clear All'}
+                {confirmClearDeletable() ? 'Confirm Clear' : 'Clear Deletable'}
               </button>
             </Show>
           </div>
         </div>
 
-        {/* Usage Progress Bar */}
-        <div class="mb-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+        {/* macOS-style Segmented Storage Bar with Instant Tooltip */}
+        <div class="relative mb-2.5">
+          <Show when={hoveredSegment()}>
+            {(seg) => (
+              <div class="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1.5 flex -translate-x-1/2 items-center gap-1.5 rounded-md border border-white/15 bg-[#0b0f19] px-2.5 py-1 text-[11px] whitespace-nowrap text-slate-100 shadow-xl">
+                <span
+                  class="inline-block h-2 w-2 rounded-full"
+                  style={{ 'background-color': seg().color }}
+                />
+                <span class="font-medium">{seg().label}:</span>
+                <span class="text-[#00f3ff]">{formatBytes(seg().bytes)}</span>
+                <span class="text-slate-400">({seg().percent.toFixed(1)}%)</span>
+              </div>
+            )}
+          </Show>
+
           <div
-            class="h-full rounded-full bg-[#a855f7] transition-all duration-200"
-            style={{ width: `${Math.max(usagePercent(), totalBytes() > 0 ? 2 : 0)}%` }}
-          />
+            class="flex h-3 w-full gap-[2px] overflow-hidden rounded-md bg-white/10 p-[1px]"
+            onMouseLeave={() => setHoveredSegment(null)}
+          >
+            <Show
+              when={barSegments().length > 0}
+              fallback={<div class="h-full w-full rounded bg-white/5" />}
+            >
+              <For each={barSegments()}>
+                {(seg) => (
+                  <div
+                    onMouseEnter={() => setHoveredSegment(seg)}
+                    class="h-full min-w-[4px] cursor-pointer first:rounded-l last:rounded-r transition-opacity duration-150 hover:opacity-85"
+                    style={{
+                      width: `${seg.percent}%`,
+                      'background-color': seg.color,
+                    }}
+                  />
+                )}
+              </For>
+            </Show>
+          </div>
         </div>
 
-        {/* Key List */}
-        <div class="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+        {/* Legend */}
+        <Show when={barSegments().length > 0}>
+          <div class="mb-3 flex flex-wrap gap-x-3 gap-y-1 text-[10px] text-slate-300">
+            <For each={barSegments()}>
+              {(seg) => (
+                <div class="flex items-center gap-1.5">
+                  <span
+                    class="inline-block h-2 w-2 rounded-full"
+                    style={{ 'background-color': seg.color }}
+                  />
+                  <span>{seg.label}</span>
+                  <span class="text-slate-500">({formatBytes(seg.bytes)})</span>
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
+
+        {/* Per-Feature & Shell Breakdown */}
+        <div class="space-y-2.5">
           <Show
-            when={entries().length > 0}
+            when={ownerGroups().length > 0}
             fallback={
-              <div class="rounded-md border border-dashed border-white/10 p-4 text-center text-xs text-slate-500">
-                Storage is empty.
+              <div class="rounded-md border border-dashed border-white/10 p-3 text-center text-[11px] text-slate-500">
+                No storage data found.
               </div>
             }
           >
-            <For each={entries()}>
-              {(entry) => (
-                <div class="flex items-center justify-between gap-2 rounded-md border border-white/5 bg-[#0b0f19] px-2.5 py-1.5">
-                  <div class="min-w-0 flex-1">
-                    <div class="truncate text-xs font-medium text-slate-200">{entry.key}</div>
-                    <div class="flex items-center gap-2 text-[11px] text-slate-500">
-                      <span class="rounded bg-white/5 px-1 py-0.2 text-[10px] text-slate-400">
-                        {entry.namespace}
+            <For each={ownerGroups()}>
+              {(group) => (
+                <div class="rounded-md border border-white/10 bg-[#0b0f19] p-2.5">
+                  {/* Group Header */}
+                  <div class="mb-2 flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5">
+                      <span
+                        class="inline-block h-2.5 w-2.5 rounded-full"
+                        style={{ 'background-color': group.color }}
+                      />
+                      <span class="text-xs font-semibold text-slate-100">{group.ownerLabel}</span>
+                      <span class="text-[11px] text-slate-400">
+                        ({formatBytes(group.totalBytes)})
                       </span>
-                      <span>{formatBytes(entry.bytes)}</span>
+                    </div>
+
+                    <div class="flex items-center gap-2 text-[10px]">
+                      <span class="rounded bg-emerald-500/10 px-1.5 py-0.5 text-emerald-300">
+                        Deletable: {formatBytes(group.deletableBytes)}
+                      </span>
+                      <span class="rounded bg-amber-500/10 px-1.5 py-0.5 text-amber-300">
+                        Protected: {formatBytes(group.protectedBytes)}
+                      </span>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => deleteStorageKey(entry.key)}
-                    class={`cursor-pointer rounded px-2 py-1 text-[11px] ${
-                      pendingDeleteKey() === entry.key
-                        ? 'bg-rose-500/20 font-medium text-rose-300'
-                        : 'text-slate-400 hover:bg-rose-500/10 hover:text-rose-400'
-                    }`}
-                  >
-                    {pendingDeleteKey() === entry.key ? 'Confirm?' : 'Delete'}
-                  </button>
+
+                  {/* Key Rows */}
+                  <div class="space-y-1">
+                    <For each={group.entries}>
+                      {(entry) => (
+                        <div class="flex items-center justify-between gap-2 rounded border border-white/5 bg-[#111827]/70 px-2 py-1">
+                          <div class="min-w-0 flex-1">
+                            <div class="truncate font-mono text-[11px] text-slate-200">
+                              {entry.key}
+                            </div>
+                            <div class="text-[10px] text-slate-500">
+                              {entry.bytes !== null ? formatBytes(entry.bytes) : 'IndexedDB'}
+                            </div>
+                          </div>
+
+                          <Show
+                            when={entry.deletable}
+                            fallback={
+                              <span class="rounded border border-amber-500/20 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                Protected
+                              </span>
+                            }
+                          >
+                            <button
+                              type="button"
+                              onClick={() => removeSingleEntry(entry)}
+                              class={`cursor-pointer rounded px-2 py-0.5 text-[10px] ${
+                                pendingDeleteId() === entry.id
+                                  ? 'bg-rose-500/20 font-medium text-rose-300'
+                                  : 'text-slate-400 hover:bg-rose-500/10 hover:text-rose-400'
+                              }`}
+                            >
+                              {pendingDeleteId() === entry.id ? 'Confirm?' : 'Delete'}
+                            </button>
+                          </Show>
+                        </div>
+                      )}
+                    </For>
+                  </div>
                 </div>
               )}
             </For>
