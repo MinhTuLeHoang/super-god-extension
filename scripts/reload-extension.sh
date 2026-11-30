@@ -49,10 +49,9 @@ on run argv
       end repeat
 
       if extTab is missing value then
-        set tempWin to make new window with properties {bounds:{0, 0, 1, 1}}
-        set minimized of tempWin to true
+        set tempWin to make new window with properties {bounds:{0, 0, 480, 360}}
         set extTab to active tab of tempWin
-        set URL of extTab to (extScheme & "://extensions/?id=" & extId)
+        set URL of extTab to (extScheme & "://extensions")
         delay 0.8
       end if
 

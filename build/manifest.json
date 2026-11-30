@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Super God",
   "short_name": "Super God",
-  "version": "2.1.0",
+  "version": "2.2.2",
   "description": "Super Extension with Raycast Command Palette, Quick Note, Tab Manager, and Pluggable Tools",
   "icons": {
     "16": "icons/icon-16.png",
