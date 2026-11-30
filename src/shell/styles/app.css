@@ -60,3 +60,38 @@ body.sidepanel-body {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.4);
 }
+
+@keyframes super-god-flow {
+  0% {
+    background-position: 200% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.super-god-logo {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
+}
+
+.super-god-logo > span {
+  color: #94a3b8;
+  transition: color 0.2s ease;
+}
+
+.super-god-logo:hover {
+  border-color: rgba(0, 243, 255, 0.55);
+  background: rgba(17, 24, 39, 0.9);
+  box-shadow: 0 0 12px rgba(0, 243, 255, 0.25), 0 0 22px rgba(168, 85, 247, 0.2);
+}
+
+.super-god-logo:hover > span {
+  background-image: linear-gradient(90deg, #00f3ff, #6366f1, #a855f7, #ec4899, #00f3ff);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: super-god-flow 2.8s linear infinite;
+}
