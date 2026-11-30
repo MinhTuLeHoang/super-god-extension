@@ -1,9 +1,13 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import type { FeatureViewProps } from '@/registry/types';
 import { createFeatureStorage } from '@/platform/storage';
+import { useEscapeKey } from '@/platform/useEscapeKey';
+import { ConfirmButton } from '@/components/ConfirmButton';
+import { EmptyState } from '@/components/EmptyState';
+import { Tooltip, type TooltipPosition, computeTooltipPosition } from '@/components/Tooltip';
 
 interface SettingsConfig {
-  launchMode: 'normal' | 'centered-window' | 'side-panel';
+  launchMode: 'popup' | 'centered-window' | 'side-panel';
   autoCloseAfterAction: boolean;
   confirmBeforeDelete: boolean;
   defaultOpenMode: 'popup-view' | 'side-panel';
@@ -47,7 +51,7 @@ interface ChromeStorageEstimate extends StorageEstimate {
 }
 
 const DEFAULT_CONFIG: SettingsConfig = {
-  launchMode: 'normal',
+  launchMode: 'popup',
   autoCloseAfterAction: false,
   confirmBeforeDelete: true,
   defaultOpenMode: 'popup-view',
@@ -125,6 +129,19 @@ function getExtensionVersion(): string {
   return 'dev';
 }
 
+const MODIFIER_LABELS: Record<string, string> = {
+  '⇧': 'Shift',
+  '⌘': 'Cmd',
+  '⌥': 'Opt',
+  '⌃': 'Ctrl',
+};
+
+function formatShortcutKeys(raw: string): string[] {
+  if (!raw || raw === 'Not set') return ['Not set'];
+  if (raw.includes('+')) return raw.split('+').map((k) => k.trim());
+  return Array.from(raw).map((ch) => MODIFIER_LABELS[ch] ?? ch);
+}
+
 export default function SettingsFeature(props: FeatureViewProps) {
   const [config, setConfig] = createSignal<SettingsConfig>(DEFAULT_CONFIG);
   const [entries, setEntries] = createSignal<StorageEntry[]>([]);
@@ -133,10 +150,12 @@ export default function SettingsFeature(props: FeatureViewProps) {
   const [originBytes, setOriginBytes] = createSignal(0);
   const [originQuotaBytes, setOriginQuotaBytes] = createSignal(0);
   const [indexedDbBytes, setIndexedDbBytes] = createSignal(0);
-  const [confirmClearDeletable, setConfirmClearDeletable] = createSignal(false);
-  const [pendingDeleteId, setPendingDeleteId] = createSignal<string | null>(null);
   const [shortcut, setShortcut] = createSignal<string>('Cmd+Shift+K');
-  const [hoveredSegment, setHoveredSegment] = createSignal<BarSegment | null>(null);
+  const [hoveredSegment, setHoveredSegment] = createSignal<{
+    seg: BarSegment;
+    pos: TooltipPosition;
+  } | null>(null);
+  let barContainerRef!: HTMLDivElement;
 
   const loadShortcut = async () => {
     if (typeof chrome !== 'undefined' && chrome.commands?.getAll) {
@@ -240,27 +259,12 @@ export default function SettingsFeature(props: FeatureViewProps) {
     setEntries(collected);
   };
 
-  const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      if (pendingDeleteId() !== null || confirmClearDeletable()) {
-        setPendingDeleteId(null);
-        setConfirmClearDeletable(false);
-      } else {
-        props.onBack();
-      }
-    }
-  };
+  useEscapeKey(() => props.onBack());
 
   onMount(async () => {
-    window.addEventListener('keydown', handleKeyDown);
     const saved = await storage.get<Partial<SettingsConfig>>('config', {});
     setConfig({ ...DEFAULT_CONFIG, ...saved });
     await Promise.all([loadStorageStats(), loadShortcut()]);
-  });
-
-  onCleanup(() => {
-    window.removeEventListener('keydown', handleKeyDown);
   });
 
   const updateConfig = async <K extends keyof SettingsConfig>(key: K, value: SettingsConfig[K]) => {
@@ -301,27 +305,12 @@ export default function SettingsFeature(props: FeatureViewProps) {
 
   const removeSingleEntry = async (entry: StorageEntry) => {
     if (!entry.deletable) return;
-
-    if (config().confirmBeforeDelete && pendingDeleteId() !== entry.id) {
-      setPendingDeleteId(entry.id);
-      return;
-    }
-
-    setPendingDeleteId(null);
     await deleteEntries([entry]);
     await loadStorageStats();
     props.onNotify(`Deleted "${entry.key}"`, 'info');
   };
 
   const clearDeletableStorage = async () => {
-    if (!confirmClearDeletable()) {
-      setConfirmClearDeletable(true);
-      return;
-    }
-
-    setConfirmClearDeletable(false);
-    setPendingDeleteId(null);
-
     const deletables = entries().filter((item) => item.deletable);
     await deleteEntries(deletables);
     await loadStorageStats();
@@ -417,14 +406,20 @@ export default function SettingsFeature(props: FeatureViewProps) {
               <div class="font-medium text-slate-200">Global hotkey</div>
               <div class="text-[11px] text-slate-500">Toggle extension anywhere</div>
             </div>
-            <div class="flex items-center gap-1.5">
-              <kbd class="rounded border border-white/10 bg-[#0b0f19] px-2 py-0.5 font-mono text-[11px] text-[#00f3ff]">
-                {shortcut()}
-              </kbd>
+            <div class="flex items-center gap-2">
+              <div class="flex items-center gap-1">
+                <For each={formatShortcutKeys(shortcut())}>
+                  {(key) => (
+                    <kbd class="inline-flex min-w-[24px] items-center justify-center rounded border border-white/15 bg-[#0b0f19] px-1.5 py-0.5 text-xs font-medium text-[#00f3ff] shadow-sm">
+                      {key}
+                    </kbd>
+                  )}
+                </For>
+              </div>
               <button
                 type="button"
                 onClick={openShortcutsPage}
-                class="cursor-pointer rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[11px] text-slate-300 hover:bg-white/10"
+                class="cursor-pointer rounded border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300 hover:bg-white/10"
               >
                 Change
               </button>
@@ -443,7 +438,7 @@ export default function SettingsFeature(props: FeatureViewProps) {
               }
               class="cursor-pointer rounded border border-white/10 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-[#a855f7]/60"
             >
-              <option value="normal">Normal Popup (default)</option>
+              <option value="popup">Popup (default)</option>
               <option value="centered-window">Centered Window</option>
               <option value="side-panel">Side Panel</option>
             </select>
@@ -551,36 +546,37 @@ export default function SettingsFeature(props: FeatureViewProps) {
               Refresh
             </button>
             <Show when={deletableCount() > 0}>
-              <button
-                type="button"
-                onClick={clearDeletableStorage}
-                class={`cursor-pointer rounded border px-2 py-1 text-[11px] font-medium ${
-                  confirmClearDeletable()
-                    ? 'border-rose-500/60 bg-rose-500/20 text-rose-200'
-                    : 'border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
-                }`}
-              >
-                {confirmClearDeletable() ? 'Confirm Clear' : 'Clear Deletable'}
-              </button>
+              <ConfirmButton
+                label="Clear Deletable"
+                confirmLabel="Confirm Clear"
+                variant="danger"
+                class="px-2 py-1 text-[11px]"
+                onConfirm={clearDeletableStorage}
+              />
             </Show>
           </div>
         </div>
 
         {/* macOS-style Segmented Storage Bar with Instant Tooltip */}
-        <div class="relative mb-2.5">
-          <Show when={hoveredSegment()}>
-            {(seg) => (
-              <div class="pointer-events-none absolute bottom-full left-1/2 z-20 mb-1.5 flex -translate-x-1/2 items-center gap-1.5 rounded-md border border-white/15 bg-[#0b0f19] px-2.5 py-1 text-[11px] whitespace-nowrap text-slate-100 shadow-xl">
-                <span
-                  class="inline-block h-2 w-2 rounded-full"
-                  style={{ 'background-color': seg().color }}
-                />
-                <span class="font-medium">{seg().label}:</span>
-                <span class="text-[#00f3ff]">{formatBytes(seg().bytes)}</span>
-                <span class="text-slate-400">({seg().percent.toFixed(1)}%)</span>
-              </div>
-            )}
-          </Show>
+        <div ref={barContainerRef} class="relative mb-2.5">
+          <Tooltip
+            visible={hoveredSegment() !== null}
+            position={hoveredSegment()?.pos ?? { x: 0, arrowX: 0, align: 'center' }}
+          >
+            <Show when={hoveredSegment()}>
+              {(tip) => (
+                <>
+                  <span
+                    class="inline-block h-2 w-2 rounded-full"
+                    style={{ 'background-color': tip().seg.color }}
+                  />
+                  <span class="font-medium">{tip().seg.label}:</span>
+                  <span class="text-[#00f3ff]">{formatBytes(tip().seg.bytes)}</span>
+                  <span class="text-slate-400">({tip().seg.percent.toFixed(1)}%)</span>
+                </>
+              )}
+            </Show>
+          </Tooltip>
 
           <div
             class="flex h-3 w-full gap-[2px] overflow-hidden rounded-md bg-white/10 p-[1px]"
@@ -593,7 +589,12 @@ export default function SettingsFeature(props: FeatureViewProps) {
               <For each={barSegments()}>
                 {(seg) => (
                   <div
-                    onMouseEnter={() => setHoveredSegment(seg)}
+                    onMouseEnter={(e) =>
+                      setHoveredSegment({
+                        seg,
+                        pos: computeTooltipPosition(barContainerRef, e.currentTarget),
+                      })
+                    }
                     class="h-full min-w-[4px] cursor-pointer first:rounded-l last:rounded-r transition-opacity duration-150 hover:opacity-85"
                     style={{
                       width: `${seg.percent}%`,
@@ -628,11 +629,7 @@ export default function SettingsFeature(props: FeatureViewProps) {
         <div class="space-y-2.5">
           <Show
             when={ownerGroups().length > 0}
-            fallback={
-              <div class="rounded-md border border-dashed border-white/10 p-3 text-center text-[11px] text-slate-500">
-                No storage data found.
-              </div>
-            }
+            fallback={<EmptyState message="No storage data found." />}
           >
             <For each={ownerGroups()}>
               {(group) => (
@@ -682,17 +679,11 @@ export default function SettingsFeature(props: FeatureViewProps) {
                               </span>
                             }
                           >
-                            <button
-                              type="button"
-                              onClick={() => removeSingleEntry(entry)}
-                              class={`cursor-pointer rounded px-2 py-0.5 text-[10px] ${
-                                pendingDeleteId() === entry.id
-                                  ? 'bg-rose-500/20 font-medium text-rose-300'
-                                  : 'text-slate-400 hover:bg-rose-500/10 hover:text-rose-400'
-                              }`}
-                            >
-                              {pendingDeleteId() === entry.id ? 'Confirm?' : 'Delete'}
-                            </button>
+                            <ConfirmButton
+                              label="Delete"
+                              requireConfirm={config().confirmBeforeDelete}
+                              onConfirm={() => removeSingleEntry(entry)}
+                            />
                           </Show>
                         </div>
                       )}

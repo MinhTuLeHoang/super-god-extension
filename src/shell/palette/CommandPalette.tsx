@@ -1,7 +1,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onMount } from 'solid-js';
 import type { FeatureManifest } from '@/registry/types';
 import { closeShellSurface } from '@/platform/closeSurface';
-import { getIconPath } from '../icons/icons';
+import { ShellIcon } from '@/components/ShellIcon';
 import { filterAndRankFeatures } from './fuzzy';
 import type { FrecencyMap } from './frecency';
 
@@ -93,17 +93,7 @@ export function CommandPalette(props: CommandPaletteProps) {
     <div class="flex h-full flex-col bg-[#0b0f19] text-slate-100" onKeyDown={handleKeyDown}>
       {/* Raycast Search Header */}
       <div class="flex items-center gap-2.5 border-b border-white/10 px-3.5 py-3">
-        <svg
-          class="h-4 w-4 shrink-0 text-[#00f3ff]"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d={getIconPath('search')} />
-        </svg>
+        <ShellIcon name="search" class="h-4 w-4 shrink-0 text-[#00f3ff]" />
         <input
           ref={inputRef}
           type="text"
@@ -150,17 +140,7 @@ export function CommandPalette(props: CommandPaletteProps) {
                     class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/[0.04]"
                     style={{ color: item.color }}
                   >
-                    <svg
-                      class="h-4 w-4"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    >
-                      <path d={getIconPath(item.icon)} />
-                    </svg>
+                    <ShellIcon name={item.icon} />
                   </div>
 
                   <div class="min-w-0 flex-1">

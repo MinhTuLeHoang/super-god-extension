@@ -1,6 +1,9 @@
-import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createSignal, onMount } from 'solid-js';
 import type { FeatureViewProps } from '@/registry/types';
 import { createFeatureStorage } from '@/platform/storage';
+import { useEscapeKey } from '@/platform/useEscapeKey';
+import { ConfirmButton } from '@/components/ConfirmButton';
+import { EmptyState } from '@/components/EmptyState';
 
 interface NoteItem {
   id: string;
@@ -17,25 +20,17 @@ export default function QuickNoteFeature(props: FeatureViewProps) {
   const [title, setTitle] = createSignal('');
   const [content, setContent] = createSignal('');
 
-  const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      if (activeId() !== null) {
-        setActiveId(null);
-      } else {
-        props.onBack();
-      }
+  useEscapeKey(() => {
+    if (activeId() !== null) {
+      setActiveId(null);
+    } else {
+      props.onBack();
     }
-  };
-
-  onMount(async () => {
-    window.addEventListener('keydown', handleKeyDown);
-    const saved = await storage.get<NoteItem[]>('notes', []);
-    setNotes(saved);
   });
 
-  onCleanup(() => {
-    window.removeEventListener('keydown', handleKeyDown);
+  onMount(async () => {
+    const saved = await storage.get<NoteItem[]>('notes', []);
+    setNotes(saved);
   });
 
   const openEditor = (note?: NoteItem) => {
@@ -105,9 +100,10 @@ export default function QuickNoteFeature(props: FeatureViewProps) {
               <Show
                 when={notes().length > 0}
                 fallback={
-                  <div class="rounded-lg border border-dashed border-white/10 p-6 text-center text-xs text-slate-500">
-                    No notes yet. Click "+ New Note" to capture an idea.
-                  </div>
+                  <EmptyState
+                    message='No notes yet. Click "+ New Note" to capture an idea.'
+                    class="rounded-lg p-6 text-xs"
+                  />
                 }
               >
                 <For each={notes()}>
@@ -123,13 +119,11 @@ export default function QuickNoteFeature(props: FeatureViewProps) {
                           {note.content || 'Empty note'}
                         </div>
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => deleteNote(note.id)}
-                        class="ml-2 cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-slate-500 hover:bg-rose-500/10 hover:text-rose-400"
-                      >
-                        Delete
-                      </button>
+                      <ConfirmButton
+                        label="Delete"
+                        class="ml-2 px-1.5 py-0.5 text-[11px]"
+                        onConfirm={() => deleteNote(note.id)}
+                      />
                     </div>
                   )}
                 </For>

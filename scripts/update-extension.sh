@@ -76,12 +76,11 @@ if [ $? -ne 0 ]; then
 fi
 
 
-# 5. Open Chrome to reload extension
-EXTENSION_URL="chrome://extensions/?id=nafoojofgbbiikchcomoahijpemdkhoh"
-echo -e "${CYAN}${ROCKET} Opening browser to reload extension...${NC}"
+# 5. Reload extension directly in Chrome
+EXTENSION_ID="nafoojofgbbiikchcomoahijpemdkhoh"
+echo -e "${CYAN}${ROCKET} Reloading extension in Chrome...${NC}"
 
-# Call the helper script to manage Chrome tabs
-bash "$SCRIPT_DIR/open-chrome-url.sh" "$EXTENSION_URL"
+bash "$SCRIPT_DIR/reload-extension.sh" "$EXTENSION_ID"
 
 echo "------------------------------------------------------------"
 echo -e "${GREEN}${CHECK} Extension update process complete!${NC}"

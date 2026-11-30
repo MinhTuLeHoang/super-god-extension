@@ -5,6 +5,8 @@ import type { FeatureComponent, FeatureManifest } from '@/registry/types';
 import { sendSwMessage } from '@/platform/messaging';
 import { closeShellSurface } from '@/platform/closeSurface';
 import { createFeatureStorage } from '@/platform/storage';
+import { ShellIcon } from '@/components/ShellIcon';
+import { Toast } from '@/components/Toast';
 import { CommandPalette } from './palette/CommandPalette';
 import {
   type FrecencyMap,
@@ -12,7 +14,6 @@ import {
   recordFeatureUsage,
   togglePinnedFeature,
 } from './palette/frecency';
-import { getIconPath } from './icons/icons';
 
 interface ActiveFeatureView {
   manifest: FeatureManifest;
@@ -199,17 +200,7 @@ export function AppShell() {
                 onClick={popView}
                 class="flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-xs text-slate-300 hover:bg-white/5 hover:text-white"
               >
-                <svg
-                  class="h-3.5 w-3.5"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path d={getIconPath('back')} />
-                </svg>
+                <ShellIcon name="back" class="h-3.5 w-3.5" />
                 <span>Back</span>
               </button>
               <span class="text-xs font-semibold text-slate-200">{view().manifest.title}</span>
@@ -219,17 +210,7 @@ export function AppShell() {
                 title="Open in Side Panel"
                 class="cursor-pointer rounded p-1 text-slate-400 hover:bg-white/5 hover:text-[#00f3ff]"
               >
-                <svg
-                  class="h-3.5 w-3.5"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                >
-                  <path d={getIconPath('panel')} />
-                </svg>
+                <ShellIcon name="panel" class="h-3.5 w-3.5" />
               </button>
             </header>
 
@@ -266,22 +247,7 @@ export function AppShell() {
         )}
       </Show>
 
-      {/* Lightweight Toast */}
-      <Show when={toast()}>
-        {(t) => (
-          <div
-            class={`pointer-events-none absolute right-3 bottom-9 left-3 rounded-lg border px-3 py-2 text-xs shadow-lg ${
-              t().type === 'error'
-                ? 'border-rose-500/40 bg-rose-950/90 text-rose-200'
-                : t().type === 'success'
-                  ? 'border-emerald-500/40 bg-emerald-950/90 text-emerald-200'
-                  : 'border-[#00f3ff]/40 bg-[#111827]/95 text-slate-100'
-            }`}
-          >
-            {t().message}
-          </div>
-        )}
-      </Show>
+      <Toast toast={toast()} />
     </div>
   );
 }
