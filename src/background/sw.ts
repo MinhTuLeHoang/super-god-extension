@@ -1,6 +1,7 @@
 import type { SwRequest, SwResponse } from '@/platform/messaging';
 import { sortAllTabs } from './actions/sortTabs';
 import { toggleAutoClickFloatMenu } from './actions/autoClick';
+import { startScreenRegionCapture } from './actions/ocrCapture';
 
 type LaunchMode = 'popup' | 'centered-window' | 'side-panel';
 type ActionHandler = (payload?: unknown) => Promise<SwResponse>;
@@ -34,6 +35,24 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
       func: toggleAutoClickFloatMenu,
     });
     return { ok: true, message: 'Auto Click menu toggled' };
+  },
+  'ocr-capture-start': async () => {
+    const win = await chrome.windows.getLastFocused({
+      windowTypes: ['normal'],
+      populate: true,
+    });
+    const activeTab = win?.tabs?.find((t) => t.active);
+    if (!activeTab?.id) {
+      return { ok: false, message: 'No active browser tab found' };
+    }
+    if (!activeTab.url || /^(chrome|edge|about|chrome-extension):/i.test(activeTab.url)) {
+      return { ok: false, message: 'Screen scan cannot run on browser internal pages' };
+    }
+    await chrome.scripting.executeScript({
+      target: { tabId: activeTab.id },
+      func: startScreenRegionCapture,
+    });
+    return { ok: true, message: 'Select a region on screen' };
   },
 };
 
@@ -100,7 +119,33 @@ chrome.action.onClicked.addListener(async () => {
   }
 });
 
-chrome.runtime.onMessage.addListener((message: SwRequest, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: SwRequest | { type: 'OCR_CAPTURE_REGION'; rect: unknown }, sender, sendResponse) => {
+  if (message?.type === 'OCR_CAPTURE_REGION') {
+    (async () => {
+      try {
+        const windowId = sender.tab?.windowId;
+        const dataUrl = await chrome.tabs.captureVisibleTab(windowId as number, { format: 'png' });
+        await chrome.storage.local.set({
+          'shell:pendingOcrCapture': { dataUrl, rect: message.rect },
+          'shell:pendingFeature': 'ocr',
+        });
+        const mode = await getLaunchMode();
+        if (mode === 'popup' && typeof chrome.action.openPopup === 'function') {
+          try {
+            await chrome.action.openPopup({ windowId });
+            return;
+          } catch {
+            // Fallback to centered window if openPopup is blocked without user gesture
+          }
+        }
+        await openCenteredWindow();
+      } catch {
+        // Non-fatal
+      }
+    })();
+    return false;
+  }
+
   if (message?.type !== 'EXECUTE_ACTION') return false;
 
   (async () => {

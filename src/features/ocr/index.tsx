@@ -1,0 +1,326 @@
+import { Show, createSignal, onCleanup, onMount } from 'solid-js';
+import type { FeatureViewProps } from '@/registry/types';
+import { createWorkerClient } from '@/platform/compute/worker-client';
+import { sendSwMessage } from '@/platform/messaging';
+import { closeShellSurface } from '@/platform/closeSurface';
+import { useEscapeKey } from '@/platform/useEscapeKey';
+import { EmptyState } from '@/components/EmptyState';
+import type { CropRect, OcrTiming, OcrWorkerRequest, OcrWorkerResponse } from './ocr.worker';
+
+interface PendingOcrCapture {
+  dataUrl: string;
+  rect: CropRect;
+}
+
+function getLocalOcrAssetUrl(filename: string): string {
+  if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
+    return chrome.runtime.getURL(`ocr/${filename}`);
+  }
+  return `/ocr/${filename}`;
+}
+
+function formatKb(bytes?: number): string {
+  if (!bytes) return '0 B';
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Failed to read image'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export default function OcrFeature(props: FeatureViewProps) {
+  let fileInputRef!: HTMLInputElement;
+  const [sourceDataUrl, setSourceDataUrl] = createSignal<string | null>(null);
+  const [cropRect, setCropRect] = createSignal<CropRect | undefined>(undefined);
+  const [previewUrl, setPreviewUrl] = createSignal<string | null>(null);
+  const [resultText, setResultText] = createSignal('');
+  const [confidence, setConfidence] = createSignal<number | null>(null);
+  const [singleLine, setSingleLine] = createSignal(true);
+  const [enhanceContrast, setEnhanceContrast] = createSignal(true);
+  const [loading, setLoading] = createSignal(false);
+  const [timing, setTiming] = createSignal<OcrTiming | null>(null);
+
+  const worker = createWorkerClient<OcrWorkerRequest, OcrWorkerResponse>(
+    () => new Worker(new URL('./ocr.worker.ts', import.meta.url), { type: 'module' }),
+    60_000,
+  );
+
+  let latestReqId = 0;
+
+  useEscapeKey(() => props.onBack());
+
+  const runOcr = async (dataUrl: string, rect?: CropRect) => {
+    const reqId = ++latestReqId;
+    setSourceDataUrl(dataUrl);
+    setCropRect(rect);
+    setLoading(true);
+    setConfidence(null);
+
+    try {
+      const res = await worker.run({
+        id: reqId,
+        imageDataUrl: dataUrl,
+        cropRect: rect,
+        singleLine: singleLine(),
+        enhanceContrast: enhanceContrast(),
+        workerPath: getLocalOcrAssetUrl('worker.min.js'),
+        corePath: getLocalOcrAssetUrl('tesseract-core-simd-lstm.wasm.js'),
+      });
+      if (res.id !== latestReqId) return;
+      if (res.error) {
+        props.onNotify(res.error, 'error');
+        return;
+      }
+      setResultText(res.text ?? '');
+      setConfidence(res.confidence ?? null);
+      setTiming(res.timing ?? null);
+      if (res.timing) {
+        console.debug('[SuperGod OCR Timing]', res.timing);
+      }
+      if (res.previewDataUrl) setPreviewUrl(res.previewDataUrl);
+    } catch (err) {
+      if (reqId !== latestReqId) return;
+      props.onNotify(err instanceof Error ? err.message : 'OCR failed', 'error');
+    } finally {
+      if (reqId === latestReqId) setLoading(false);
+    }
+  };
+
+  const handlePasteEvent = async (e: ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of items) {
+      if (item.type.startsWith('image/')) {
+        e.preventDefault();
+        const file = item.getAsFile();
+        if (file) {
+          const dataUrl = await readBlobAsDataUrl(file);
+          void runOcr(dataUrl);
+        }
+        return;
+      }
+    }
+  };
+
+  onMount(async () => {
+    window.addEventListener('paste', handlePasteEvent);
+
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      const res = await chrome.storage.local.get('shell:pendingOcrCapture');
+      const pending = res['shell:pendingOcrCapture'] as PendingOcrCapture | undefined;
+      if (pending?.dataUrl) {
+        await chrome.storage.local.remove('shell:pendingOcrCapture');
+        void runOcr(pending.dataUrl, pending.rect);
+        return;
+      }
+    }
+
+    // Pre-warm WASM + eng_fast model in background while user prepares image
+    void worker.run({
+      id: 0,
+      warmupOnly: true,
+      workerPath: getLocalOcrAssetUrl('worker.min.js'),
+      corePath: getLocalOcrAssetUrl('tesseract-core-simd-lstm.wasm.js'),
+    });
+  });
+
+  onCleanup(() => {
+    window.removeEventListener('paste', handlePasteEvent);
+    worker.dispose();
+  });
+
+  const pasteFromClipboard = async () => {
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const dataUrl = await readBlobAsDataUrl(blob);
+          void runOcr(dataUrl);
+          return;
+        }
+      }
+      props.onNotify('No image found in clipboard', 'info');
+    } catch {
+      props.onNotify('Clipboard read blocked — try Cmd+V directly', 'error');
+    }
+  };
+
+  const handleFileUpload = async (e: Event) => {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    const dataUrl = await readBlobAsDataUrl(file);
+    input.value = '';
+    void runOcr(dataUrl);
+  };
+
+  const startScreenScan = async () => {
+    try {
+      const res = await sendSwMessage({ type: 'EXECUTE_ACTION', actionId: 'ocr-capture-start' });
+      if (!res.ok) {
+        props.onNotify(res.message ?? 'Cannot scan this page', 'error');
+        return;
+      }
+      if (!window.location.pathname.includes('sidepanel')) {
+        closeShellSurface();
+      }
+    } catch (err) {
+      props.onNotify(err instanceof Error ? err.message : 'Screen scan failed', 'error');
+    }
+  };
+
+  const rerunIfReady = () => {
+    const src = sourceDataUrl();
+    if (src) void runOcr(src, cropRect());
+  };
+
+  const copyResult = async () => {
+    const txt = resultText().trim();
+    if (!txt) return;
+    await navigator.clipboard.writeText(txt);
+    props.onNotify('Text copied to clipboard', 'success');
+  };
+
+  return (
+    <div class="flex flex-col gap-3 p-3">
+      {/* Action Bar */}
+      <div class="grid grid-cols-3 gap-1.5">
+        <button
+          type="button"
+          onClick={pasteFromClipboard}
+          class="cursor-pointer rounded-md border border-white/10 bg-[#111827] px-2 py-2 text-[11px] font-medium text-slate-200 hover:border-[#f472b6]/50 hover:text-[#f472b6]"
+        >
+          Paste Image
+        </button>
+        <button
+          type="button"
+          onClick={() => fileInputRef.click()}
+          class="cursor-pointer rounded-md border border-white/10 bg-[#111827] px-2 py-2 text-[11px] font-medium text-slate-200 hover:border-[#f472b6]/50 hover:text-[#f472b6]"
+        >
+          Upload Image
+        </button>
+        <button
+          type="button"
+          onClick={startScreenScan}
+          class="cursor-pointer rounded-md border border-[#f472b6]/40 bg-[#f472b6]/15 px-2 py-2 text-[11px] font-semibold text-[#f472b6] hover:bg-[#f472b6]/25"
+        >
+          Scan Screen
+        </button>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleFileUpload}
+          class="hidden"
+        />
+      </div>
+
+      {/* Recognition Options */}
+      <div class="flex items-center justify-between rounded-lg border border-white/10 bg-[#111827] px-2.5 py-1.5 text-[11px] text-slate-300">
+        <label class="flex cursor-pointer items-center gap-1.5">
+          <input
+            type="checkbox"
+            checked={singleLine()}
+            onChange={(e) => {
+              setSingleLine(e.currentTarget.checked);
+              rerunIfReady();
+            }}
+            class="h-3.5 w-3.5 accent-[#f472b6]"
+          />
+          <span>Single-line text</span>
+        </label>
+        <label class="flex cursor-pointer items-center gap-1.5">
+          <input
+            type="checkbox"
+            checked={enhanceContrast()}
+            onChange={(e) => {
+              setEnhanceContrast(e.currentTarget.checked);
+              rerunIfReady();
+            }}
+            class="h-3.5 w-3.5 accent-[#f472b6]"
+          />
+          <span>Enhance low-contrast</span>
+        </label>
+      </div>
+
+      {/* Processed Image Preview */}
+      <Show
+        when={previewUrl() || loading()}
+        fallback={
+          <EmptyState
+            message="Paste (Cmd+V), upload an image, or click Scan Screen to capture a text region."
+            class="rounded-lg p-5 text-xs"
+          />
+        }
+      >
+        <div class="rounded-lg border border-white/10 bg-[#111827] p-2.5">
+          <div class="mb-1.5 flex items-center justify-between text-[10px] text-slate-400">
+            <span>{loading() ? 'Running WASM OCR in Web Worker...' : 'Processed Region'}</span>
+            <Show when={confidence() !== null}>
+              <span class="text-emerald-300">Confidence: {confidence()}%</span>
+            </Show>
+          </div>
+          <Show when={!loading() && timing()}>
+            {(t) => (
+              <div class="mb-1.5 space-y-0.5 text-[10px] text-slate-500">
+                <div class="flex flex-wrap gap-x-2">
+                  <span>Total: {t().totalMs}ms</span>
+                  <span>•</span>
+                  <span>Prep: {t().preprocessMs}ms</span>
+                  <span>•</span>
+                  <span>Init: {t().initMs}ms</span>
+                  <span>•</span>
+                  <span>OCR: {t().recognizeMs}ms</span>
+                </div>
+                <Show when={t().srcWidth}>
+                  <div>
+                    Input: {t().srcWidth}×{t().srcHeight} ({formatKb(t().srcBytes)}) → Proc:{' '}
+                    {t().procWidth}×{t().procHeight} ({formatKb(t().procBytes)})
+                  </div>
+                </Show>
+              </div>
+            )}
+          </Show>
+          <Show when={previewUrl()}>
+            {(url) => (
+              <div class="flex max-h-24 items-center justify-center overflow-hidden rounded border border-white/10 bg-white p-1">
+                <img src={url()} alt="OCR region" class="max-h-20 object-contain" />
+              </div>
+            )}
+          </Show>
+        </div>
+      </Show>
+
+      {/* Extracted Text Output */}
+      <Show when={resultText() || loading()}>
+        <div class="rounded-lg border border-white/10 bg-[#111827] p-2.5">
+          <div class="mb-1.5 flex items-center justify-between">
+            <span class="text-[11px] font-medium text-slate-300">Extracted Text</span>
+            <button
+              type="button"
+              disabled={!resultText().trim()}
+              onClick={copyResult}
+              class="cursor-pointer rounded border border-[#00f3ff]/40 bg-[#00f3ff]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#00f3ff] hover:bg-[#00f3ff]/25 disabled:opacity-40"
+            >
+              Copy
+            </button>
+          </div>
+          <textarea
+            rows={3}
+            value={resultText()}
+            onInput={(e) => setResultText(e.currentTarget.value)}
+            placeholder={loading() ? 'Recognizing...' : 'No text detected'}
+            class="w-full resize-none rounded-md border border-white/10 bg-[#0b0f19] p-2 font-mono text-xs text-slate-100 outline-none focus:border-[#00f3ff]/60"
+          />
+        </div>
+      </Show>
+    </div>
+  );
+}
