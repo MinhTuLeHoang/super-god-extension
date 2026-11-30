@@ -88,6 +88,16 @@ export function AppShell() {
     setPinned(prefs.pinned);
     setSettings({ ...DEFAULT_SHELL_SETTINGS, ...savedSettings });
     storageEvents?.addListener(handleStorageChange);
+
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      const pendingRes = await chrome.storage.local.get('shell:pendingFeature');
+      const pendingId = pendingRes['shell:pendingFeature'] as string | undefined;
+      if (pendingId) {
+        await chrome.storage.local.remove('shell:pendingFeature');
+        const target = featureRegistry.find((f) => f.id === pendingId);
+        if (target) void handleExecute(target);
+      }
+    }
   });
 
   onCleanup(() => {

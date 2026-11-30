@@ -24,21 +24,48 @@ if [ "$BROWSER_APP" = "Microsoft Edge" ]; then
   EXT_SCHEME="edge"
 fi
 
-RESULT=$(osascript - "$BROWSER_APP" "$EXT_ID" "$EXT_SCHEME" "$EXT_NAME" <<'EOF'
+# Check if an extensions tab already exists without activating the browser
+HAS_TAB=$(osascript - "$BROWSER_APP" <<'EOF'
+on run argv
+  set browserName to item 1 of argv
+  using terms from application "Microsoft Edge"
+    tell application browserName
+      repeat with w in windows
+        repeat with t in tabs of w
+          set tabUrl to URL of t
+          if (tabUrl starts with "chrome://extensions") or (tabUrl starts with "edge://extensions") then
+            return "YES"
+          end if
+        end repeat
+      end repeat
+    end tell
+  end using terms from
+  return "NO"
+end run
+EOF
+)
+
+CREATED_TEMP_TAB="false"
+if [ "$HAS_TAB" = "NO" ]; then
+  # -g opens the URL in background without stealing focus or switching Spaces
+  open -g -a "$BROWSER_APP" "${EXT_SCHEME}://extensions"
+  CREATED_TEMP_TAB="true"
+  sleep 0.9
+fi
+
+RESULT=$(osascript - "$BROWSER_APP" "$EXT_ID" "$EXT_NAME" "$CREATED_TEMP_TAB" <<'EOF'
 on run argv
   set browserName to item 1 of argv
   set extId to item 2 of argv
-  set extScheme to item 3 of argv
-  set extName to item 4 of argv
+  set extName to item 3 of argv
+  set shouldCloseTab to (item 4 of argv) is "true"
 
   using terms from application "Microsoft Edge"
     tell application browserName
       set extTab to missing value
-      set tempWin to missing value
 
       repeat with w in windows
-        set tabList to tabs of w
-        repeat with t in tabList
+        repeat with t in tabs of w
           set tabUrl to URL of t
           if (tabUrl starts with "chrome://extensions") or (tabUrl starts with "edge://extensions") then
             set extTab to t
@@ -49,23 +76,20 @@ on run argv
       end repeat
 
       if extTab is missing value then
-        set tempWin to make new window with properties {bounds:{0, 0, 480, 360}}
-        set extTab to active tab of tempWin
-        set URL of extTab to (extScheme & "://extensions")
-        delay 0.8
+        return "TAB_NOT_FOUND"
       end if
 
       set jsCode to "(() => { const mgr = document.querySelector('extensions-manager'); if (mgr && mgr.shadowRoot) { const list = mgr.shadowRoot.querySelector('extensions-item-list'); const item = list && list.shadowRoot ? list.shadowRoot.querySelector('extensions-item#" & extId & "') : null; if (item && item.shadowRoot) { const btn = item.shadowRoot.querySelector('#dev-reload-button, #reload-button'); if (btn) { btn.click(); return 'RELOADED_CHROME_LIST'; } } const detail = mgr.shadowRoot.querySelector('extensions-detail-view'); if (detail && detail.shadowRoot) { const btn = detail.shadowRoot.querySelector('#dev-reload-button, #reload-button'); if (btn) { btn.click(); return 'RELOADED_CHROME_DETAIL'; } } } function findTitle(root) { for (const el of root.querySelectorAll('*')) { if (el.children.length === 0 && el.textContent && el.textContent.trim() === '" & extName & "') return el; if (el.shadowRoot) { const r = findTitle(el.shadowRoot); if (r) return r; } } return null; } function findReloadBtn(root) { for (const el of root.querySelectorAll('*')) { const isBtn = /BUTTON|FLUENT-BUTTON/.test(el.tagName) || el.getAttribute('role') === 'button'; if (isBtn && ((el.textContent && el.textContent.trim() === 'Reload') || /reload/i.test(el.getAttribute('aria-label') || ''))) return el; if (el.shadowRoot) { const r = findReloadBtn(el.shadowRoot); if (r) return r; } } return null; } const titleEl = findTitle(document); if (titleEl) { let cur = titleEl; for (let i = 0; i < 12; i++) { cur = cur.parentElement || cur.getRootNode()?.host; if (!cur) break; const btn = findReloadBtn(cur.shadowRoot || cur); if (btn) { btn.click(); return 'RELOADED_EDGE_CARD'; } } } return 'BUTTON_NOT_FOUND'; })();"
 
       set res to "BUTTON_NOT_FOUND"
-      repeat with attempt from 1 to 5
+      repeat with attempt from 1 to 6
         set res to execute extTab javascript jsCode
         if res starts with "RELOADED" then exit repeat
         delay 0.4
       end repeat
 
-      if tempWin is not missing value then
-        close tempWin
+      if shouldCloseTab then
+        close extTab
       end if
 
       return res

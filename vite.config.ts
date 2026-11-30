@@ -17,6 +17,18 @@ export default defineConfig({
           src: '../public/*',
           dest: '.',
         },
+        {
+          src: '../node_modules/tesseract.js/dist/worker.min.js',
+          dest: 'ocr',
+        },
+        {
+          src: '../node_modules/.pnpm/tesseract.js-core@*/node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm*',
+          dest: 'ocr',
+        },
+        {
+          src: '../node_modules/.pnpm/tesseract.js-core@*/node_modules/tesseract.js-core/tesseract-core-lstm.wasm*',
+          dest: 'ocr',
+        },
       ],
     }),
   ],
