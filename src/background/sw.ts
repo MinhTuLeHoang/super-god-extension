@@ -1,0 +1,105 @@
+import type { SwRequest, SwResponse } from '@/platform/messaging';
+import { sortAllTabs } from './actions/sortTabs';
+
+type LaunchMode = 'normal' | 'centered-window' | 'side-panel';
+type ActionHandler = (payload?: unknown) => Promise<SwResponse>;
+
+const SETTINGS_CONFIG_KEY = 'feat:settings:config';
+const POPUP_WIDTH = 500;
+const POPUP_HEIGHT = 460;
+
+const ACTION_HANDLERS: Record<string, ActionHandler> = {
+  'sort-tabs': async () => {
+    const { sortedCount, windowCount } = await sortAllTabs();
+    return {
+      ok: true,
+      message: `Sorted ${sortedCount} tab(s) across ${windowCount} window(s)`,
+    };
+  },
+};
+
+async function openCenteredWindow(): Promise<void> {
+  const win = await chrome.windows.getCurrent();
+  const width = POPUP_WIDTH + 16;
+  const height = POPUP_HEIGHT + 36;
+  const left = Math.round((win.left ?? 0) + ((win.width ?? 1200) - width) / 2);
+  const top = Math.round((win.top ?? 0) + ((win.height ?? 800) - height) / 2);
+
+  await chrome.windows.create({
+    url: chrome.runtime.getURL('shell/popup.html'),
+    type: 'popup',
+    width,
+    height,
+    left,
+    top,
+    focused: true,
+  });
+}
+
+async function getLaunchMode(): Promise<LaunchMode> {
+  try {
+    const res = await chrome.storage.local.get(SETTINGS_CONFIG_KEY);
+    const cfg = res[SETTINGS_CONFIG_KEY] as { launchMode?: LaunchMode } | undefined;
+    if (cfg?.launchMode === 'centered-window' || cfg?.launchMode === 'side-panel') {
+      return cfg.launchMode;
+    }
+    return 'normal';
+  } catch {
+    return 'normal';
+  }
+}
+
+async function syncLaunchBehavior(mode?: LaunchMode): Promise<void> {
+  try {
+    const resolved = mode ?? (await getLaunchMode());
+    await chrome.action.setPopup({
+      popup: resolved === 'normal' ? 'shell/popup.html' : '',
+    });
+    await chrome.sidePanel.setPanelBehavior({
+      openPanelOnActionClick: resolved === 'side-panel',
+    });
+  } catch {
+    // Non-fatal
+  }
+}
+
+void syncLaunchBehavior();
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== 'local') return;
+  const cfgChange = changes[SETTINGS_CONFIG_KEY];
+  if (cfgChange) {
+    const nextCfg = cfgChange.newValue as { launchMode?: LaunchMode } | undefined;
+    void syncLaunchBehavior(nextCfg?.launchMode ?? 'normal');
+  }
+});
+
+chrome.action.onClicked.addListener(async () => {
+  const launchMode = await getLaunchMode();
+  if (launchMode === 'centered-window') {
+    await openCenteredWindow();
+  }
+});
+
+chrome.runtime.onMessage.addListener((message: SwRequest, _sender, sendResponse) => {
+  if (message?.type !== 'EXECUTE_ACTION') return false;
+
+  (async () => {
+    try {
+      const handler = ACTION_HANDLERS[message.actionId];
+      if (!handler) {
+        sendResponse({ ok: false, message: `Unknown action: ${message.actionId}` });
+        return;
+      }
+      const result = await handler(message.payload);
+      sendResponse(result);
+    } catch (err) {
+      sendResponse({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Service worker error',
+      });
+    }
+  })();
+
+  return true;
+});
