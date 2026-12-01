@@ -18,16 +18,12 @@ export default defineConfig({
           dest: '.',
         },
         {
-          src: '../node_modules/tesseract.js/dist/worker.min.js',
-          dest: 'ocr',
+          src: '../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.mjs',
+          dest: 'ort',
         },
         {
-          src: '../node_modules/.pnpm/tesseract.js-core@*/node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm*',
-          dest: 'ocr',
-        },
-        {
-          src: '../node_modules/.pnpm/tesseract.js-core@*/node_modules/tesseract.js-core/tesseract-core-lstm.wasm*',
-          dest: 'ocr',
+          src: '../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm',
+          dest: 'ort',
         },
       ],
     }),

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Super God",
   "short_name": "Super God",
-  "version": "2.3.2",
+  "version": "2.6.1",
   "description": "Super Extension with Raycast Command Palette, Quick Note, Tab Manager, and Pluggable Tools",
   "icons": {
     "16": "icons/icon-16.png",
@@ -38,7 +38,8 @@
     "storage",
     "sidePanel",
     "activeTab",
-    "scripting"
+    "scripting",
+    "clipboardRead"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"

@@ -12,11 +12,11 @@ interface PendingOcrCapture {
   rect: CropRect;
 }
 
-function getLocalOcrAssetUrl(filename: string): string {
+function getLocalAssetUrl(path: string): string {
   if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
-    return chrome.runtime.getURL(`ocr/${filename}`);
+    return chrome.runtime.getURL(path);
   }
-  return `/ocr/${filename}`;
+  return `/${path}`;
 }
 
 function formatKb(bytes?: number): string {
@@ -33,22 +33,46 @@ function readBlobAsDataUrl(blob: Blob): Promise<string> {
   });
 }
 
+let sharedWorker: ReturnType<typeof createWorkerClient<OcrWorkerRequest, OcrWorkerResponse>> | null =
+  null;
+let sharedWarmupPromise: Promise<unknown> | null = null;
+
+function getSharedOcrWorker() {
+  if (!sharedWorker) {
+    sharedWorker = createWorkerClient<OcrWorkerRequest, OcrWorkerResponse>(
+      () => new Worker(new URL('./ocr.worker.ts', import.meta.url), { type: 'module' }),
+      0,
+    );
+  }
+  return sharedWorker;
+}
+
+function ensureWarmup(): Promise<unknown> {
+  if (!sharedWarmupPromise) {
+    sharedWarmupPromise = getSharedOcrWorker()
+      .run({
+        id: 0,
+        warmupOnly: true,
+        ortWasmPath: getLocalAssetUrl('ort/'),
+        paddleModelBaseUrl: getLocalAssetUrl('paddle/'),
+      })
+      .catch(() => {
+        sharedWarmupPromise = null;
+      });
+  }
+  return sharedWarmupPromise;
+}
+
 export default function OcrFeature(props: FeatureViewProps) {
   let fileInputRef!: HTMLInputElement;
-  const [sourceDataUrl, setSourceDataUrl] = createSignal<string | null>(null);
-  const [cropRect, setCropRect] = createSignal<CropRect | undefined>(undefined);
+  const [originalPreviewUrl, setOriginalPreviewUrl] = createSignal<string | null>(null);
   const [previewUrl, setPreviewUrl] = createSignal<string | null>(null);
   const [resultText, setResultText] = createSignal('');
   const [confidence, setConfidence] = createSignal<number | null>(null);
-  const [singleLine, setSingleLine] = createSignal(true);
-  const [enhanceContrast, setEnhanceContrast] = createSignal(true);
   const [loading, setLoading] = createSignal(false);
   const [timing, setTiming] = createSignal<OcrTiming | null>(null);
 
-  const worker = createWorkerClient<OcrWorkerRequest, OcrWorkerResponse>(
-    () => new Worker(new URL('./ocr.worker.ts', import.meta.url), { type: 'module' }),
-    60_000,
-  );
+  const worker = getSharedOcrWorker();
 
   let latestReqId = 0;
 
@@ -56,20 +80,18 @@ export default function OcrFeature(props: FeatureViewProps) {
 
   const runOcr = async (dataUrl: string, rect?: CropRect) => {
     const reqId = ++latestReqId;
-    setSourceDataUrl(dataUrl);
-    setCropRect(rect);
+    setPreviewUrl(null);
     setLoading(true);
     setConfidence(null);
 
     try {
+      await ensureWarmup();
       const res = await worker.run({
         id: reqId,
         imageDataUrl: dataUrl,
         cropRect: rect,
-        singleLine: singleLine(),
-        enhanceContrast: enhanceContrast(),
-        workerPath: getLocalOcrAssetUrl('worker.min.js'),
-        corePath: getLocalOcrAssetUrl('tesseract-core-simd-lstm.wasm.js'),
+        ortWasmPath: getLocalAssetUrl('ort/'),
+        paddleModelBaseUrl: getLocalAssetUrl('paddle/'),
       });
       if (res.id !== latestReqId) return;
       if (res.error) {
@@ -82,7 +104,8 @@ export default function OcrFeature(props: FeatureViewProps) {
       if (res.timing) {
         console.debug('[SuperGod OCR Timing]', res.timing);
       }
-      if (res.previewDataUrl) setPreviewUrl(res.previewDataUrl);
+      setOriginalPreviewUrl(res.originalDataUrl ?? dataUrl);
+      setPreviewUrl(res.previewDataUrl ?? null);
     } catch (err) {
       if (reqId !== latestReqId) return;
       props.onNotify(err instanceof Error ? err.message : 'OCR failed', 'error');
@@ -110,28 +133,21 @@ export default function OcrFeature(props: FeatureViewProps) {
   onMount(async () => {
     window.addEventListener('paste', handlePasteEvent);
 
+    // Always pre-warm PaddleOCR WASM + models immediately when OCR view loads
+    void ensureWarmup();
+
     if (typeof chrome !== 'undefined' && chrome.storage?.local) {
       const res = await chrome.storage.local.get('shell:pendingOcrCapture');
       const pending = res['shell:pendingOcrCapture'] as PendingOcrCapture | undefined;
       if (pending?.dataUrl) {
         await chrome.storage.local.remove('shell:pendingOcrCapture');
         void runOcr(pending.dataUrl, pending.rect);
-        return;
       }
     }
-
-    // Pre-warm WASM + eng_fast model in background while user prepares image
-    void worker.run({
-      id: 0,
-      warmupOnly: true,
-      workerPath: getLocalOcrAssetUrl('worker.min.js'),
-      corePath: getLocalOcrAssetUrl('tesseract-core-simd-lstm.wasm.js'),
-    });
   });
 
   onCleanup(() => {
     window.removeEventListener('paste', handlePasteEvent);
-    worker.dispose();
   });
 
   const pasteFromClipboard = async () => {
@@ -176,11 +192,6 @@ export default function OcrFeature(props: FeatureViewProps) {
     }
   };
 
-  const rerunIfReady = () => {
-    const src = sourceDataUrl();
-    if (src) void runOcr(src, cropRect());
-  };
-
   const copyResult = async () => {
     const txt = resultText().trim();
     if (!txt) return;
@@ -222,37 +233,9 @@ export default function OcrFeature(props: FeatureViewProps) {
         />
       </div>
 
-      {/* Recognition Options */}
-      <div class="flex items-center justify-between rounded-lg border border-white/10 bg-[#111827] px-2.5 py-1.5 text-[11px] text-slate-300">
-        <label class="flex cursor-pointer items-center gap-1.5">
-          <input
-            type="checkbox"
-            checked={singleLine()}
-            onChange={(e) => {
-              setSingleLine(e.currentTarget.checked);
-              rerunIfReady();
-            }}
-            class="h-3.5 w-3.5 accent-[#f472b6]"
-          />
-          <span>Single-line text</span>
-        </label>
-        <label class="flex cursor-pointer items-center gap-1.5">
-          <input
-            type="checkbox"
-            checked={enhanceContrast()}
-            onChange={(e) => {
-              setEnhanceContrast(e.currentTarget.checked);
-              rerunIfReady();
-            }}
-            class="h-3.5 w-3.5 accent-[#f472b6]"
-          />
-          <span>Enhance low-contrast</span>
-        </label>
-      </div>
-
       {/* Processed Image Preview */}
       <Show
-        when={previewUrl() || loading()}
+        when={originalPreviewUrl() || previewUrl() || loading()}
         fallback={
           <EmptyState
             message="Paste (Cmd+V), upload an image, or click Scan Screen to capture a text region."
@@ -262,9 +245,14 @@ export default function OcrFeature(props: FeatureViewProps) {
       >
         <div class="rounded-lg border border-white/10 bg-[#111827] p-2.5">
           <div class="mb-1.5 flex items-center justify-between text-[10px] text-slate-400">
-            <span>{loading() ? 'Running WASM OCR in Web Worker...' : 'Processed Region'}</span>
+            <span>{loading() ? 'Running WASM OCR in Web Worker...' : 'OCR Region'}</span>
             <Show when={confidence() !== null}>
-              <span class="text-emerald-300">Confidence: {confidence()}%</span>
+              <span class="text-emerald-300">
+                Confidence: {confidence()}%
+                <Show when={timing()?.passUsed}>
+                  {(p) => ` (Pass ${p()})`}
+                </Show>
+              </span>
             </Show>
           </div>
           <Show when={!loading() && timing()}>
@@ -281,19 +269,36 @@ export default function OcrFeature(props: FeatureViewProps) {
                 </div>
                 <Show when={t().srcWidth}>
                   <div>
-                    Input: {t().srcWidth}×{t().srcHeight} ({formatKb(t().srcBytes)}) → Proc:{' '}
-                    {t().procWidth}×{t().procHeight} ({formatKb(t().procBytes)})
+                    Input: {t().srcWidth}×{t().srcHeight} ({formatKb(t().srcBytes)})
+                    <Show when={t().procWidth}>
+                      {` → Proc: ${t().procWidth}×${t().procHeight} (${formatKb(t().procBytes)})`}
+                    </Show>
                   </div>
                 </Show>
               </div>
             )}
           </Show>
-          <Show when={previewUrl()}>
-            {(url) => (
-              <div class="flex max-h-24 items-center justify-center overflow-hidden rounded border border-white/10 bg-white p-1">
-                <img src={url()} alt="OCR region" class="max-h-20 object-contain" />
+          <Show when={originalPreviewUrl() || previewUrl()}>
+            <div class={previewUrl() ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
+              <div class="flex flex-col gap-1">
+                <span class="text-[10px] text-slate-500">Original (Input)</span>
+                <div class="flex h-20 items-center justify-center overflow-hidden rounded border border-white/10 bg-white p-1">
+                  <Show when={originalPreviewUrl()}>
+                    {(src) => <img src={src()} alt="Original input" class="max-h-full object-contain" />}
+                  </Show>
+                </div>
               </div>
-            )}
+              <Show when={previewUrl()}>
+                {(url) => (
+                  <div class="flex flex-col gap-1">
+                    <span class="text-[10px] text-slate-500">Processed (OCR)</span>
+                    <div class="flex h-20 items-center justify-center overflow-hidden rounded border border-white/10 bg-white p-1">
+                      <img src={url()} alt="Processed OCR" class="max-h-full object-contain" />
+                    </div>
+                  </div>
+                )}
+              </Show>
+            </div>
           </Show>
         </div>
       </Show>
