@@ -33,7 +33,7 @@ interface ShellSettings {
 
 const DEFAULT_SHELL_SETTINGS: ShellSettings = {
   autoCloseAfterAction: false,
-  defaultOpenMode: 'popup-view',
+  defaultOpenMode: 'side-panel',
   toastDurationMs: 2400,
 };
 
@@ -204,21 +204,23 @@ export function AppShell() {
       >
         {(view) => (
           <div class="flex h-full flex-col">
-            <header class="flex items-center justify-between border-b border-white/10 bg-[#0d1322] px-3 py-2">
+            <header class="grid grid-cols-[1fr_auto_1fr] items-center border-b border-white/10 bg-[#0d1322] px-3 py-2">
               <button
                 type="button"
                 onClick={popView}
-                class="flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-xs text-slate-300 hover:bg-white/5 hover:text-white"
+                class="flex cursor-pointer items-center gap-1.5 justify-self-start rounded px-1.5 py-1 text-xs text-slate-300 hover:bg-white/5 hover:text-white"
               >
                 <ShellIcon name="back" class="h-3.5 w-3.5" />
                 <span>Back</span>
               </button>
-              <span class="text-xs font-semibold text-slate-200">{view().manifest.title}</span>
+              <span class="truncate text-center text-xs font-semibold text-slate-200">
+                {view().manifest.title}
+              </span>
               <button
                 type="button"
                 onClick={() => handleExecute(view().manifest, 'side-panel')}
                 title="Open in Side Panel"
-                class="cursor-pointer rounded p-1 text-slate-400 hover:bg-white/5 hover:text-[#00f3ff]"
+                class="cursor-pointer justify-self-end rounded p-1 text-slate-400 hover:bg-white/5 hover:text-[#00f3ff]"
               >
                 <ShellIcon name="panel" class="h-3.5 w-3.5" />
               </button>

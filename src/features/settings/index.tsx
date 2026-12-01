@@ -54,7 +54,7 @@ const DEFAULT_CONFIG: SettingsConfig = {
   launchMode: 'popup',
   autoCloseAfterAction: false,
   confirmBeforeDelete: true,
-  defaultOpenMode: 'popup-view',
+  defaultOpenMode: 'side-panel',
   toastDurationMs: 2400,
 };
 
@@ -66,6 +66,7 @@ const PROTECTED_KEYS = new Set([
 
 const OWNER_COLORS: Record<string, string> = {
   'feat:quick-note': '#00f3ff',
+  'feat:qr-generator': '#22d3ee',
   'feat:settings': '#a855f7',
   'feat:sort-tabs': '#f59e0b',
   shell: '#3b82f6',
@@ -94,7 +95,7 @@ function getOwnerMeta(key: string): { ownerId: string; ownerLabel: string } {
     const featId = parts[1] ?? 'unknown';
     const label = featId
       .split('-')
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .map((w) => (w === 'qr' || w === 'ocr' ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
       .join(' ');
     return { ownerId: `feat:${featId}`, ownerLabel: label };
   }
@@ -485,8 +486,8 @@ export default function SettingsFeature(props: FeatureViewProps) {
               }
               class="cursor-pointer rounded border border-white/10 bg-[#0b0f19] px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-[#a855f7]/60"
             >
-              <option value="popup-view">Popup View (default)</option>
-              <option value="side-panel">Side Panel</option>
+              <option value="popup-view">Popup View</option>
+              <option value="side-panel">Side Panel (default)</option>
             </select>
           </div>
 

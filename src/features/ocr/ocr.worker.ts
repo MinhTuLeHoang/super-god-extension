@@ -307,7 +307,7 @@ function processLuminance(
     }
   }
 
-  let vals = new Uint8Array(n);
+  let vals: Uint8Array = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const bg = bgArr[i] > 30 ? bgArr[i] : 30;
     const diff = bg - lum[i];

@@ -10,6 +10,64 @@ type EcSetting = 'auto' | EcLevel;
 type SizeSetting = 'auto' | 256 | 512 | 768 | 1024;
 
 const encoder = new TextEncoder();
+const QR_CACHE_KEY = 'feat:qr-generator:last-state';
+const LEGACY_QR_CACHE_KEY = 'qr-generator:last-state';
+const QR_CACHE_TTL_MS = 60 * 60 * 1000;
+
+interface QrCacheEntry {
+  text: string;
+  svg: string;
+  ecSetting: EcSetting;
+  sizeSetting: SizeSetting;
+  savedAt: number;
+}
+
+async function loadQrCache(): Promise<QrCacheEntry | null> {
+  try {
+    let raw: QrCacheEntry | undefined;
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      const res = await chrome.storage.local.get(QR_CACHE_KEY);
+      raw = res[QR_CACHE_KEY] as QrCacheEntry | undefined;
+      void chrome.storage.local.remove(LEGACY_QR_CACHE_KEY);
+    } else {
+      const str = localStorage.getItem(QR_CACHE_KEY);
+      if (str) raw = JSON.parse(str) as QrCacheEntry;
+      localStorage.removeItem(LEGACY_QR_CACHE_KEY);
+    }
+    if (!raw || !raw.text || !raw.svg) return null;
+    if (Date.now() - raw.savedAt >= QR_CACHE_TTL_MS) {
+      await clearQrCache();
+      return null;
+    }
+    return raw;
+  } catch {
+    return null;
+  }
+}
+
+async function saveQrCache(entry: QrCacheEntry): Promise<void> {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      await chrome.storage.local.set({ [QR_CACHE_KEY]: entry });
+    } else {
+      localStorage.setItem(QR_CACHE_KEY, JSON.stringify(entry));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+async function clearQrCache(): Promise<void> {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      await chrome.storage.local.remove(QR_CACHE_KEY);
+    } else {
+      localStorage.removeItem(QR_CACHE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function computeRecommendedEc(byteLength: number): EcLevel {
   if (byteLength <= 150) return 'Q';
@@ -40,11 +98,22 @@ export default function QrGeneratorFeature(props: FeatureViewProps) {
 
   let latestRequestId = 0;
   let debounceTimer: number | undefined;
+  let hydrated = false;
+  let restoredKey: string | null = null;
 
   useEscapeKey(() => props.onBack());
 
-  onMount(() => {
+  onMount(async () => {
     inputRef.focus();
+    const cached = await loadQrCache();
+    if (cached) {
+      restoredKey = `${cached.text}::${cached.ecSetting === 'auto' ? computeRecommendedEc(encoder.encode(cached.text).length) : cached.ecSetting}`;
+      setEcSetting(cached.ecSetting);
+      setSizeSetting(cached.sizeSetting);
+      setSvgMarkup(cached.svg);
+      setText(cached.text);
+    }
+    hydrated = true;
   });
 
   onCleanup(() => {
@@ -75,6 +144,13 @@ export default function QrGeneratorFeature(props: FeatureViewProps) {
       setSvgMarkup(null);
       setErrorMsg(null);
       setGenerating(false);
+      if (hydrated) void clearQrCache();
+      return;
+    }
+
+    const currentKey = `${raw}::${level}`;
+    if (restoredKey === currentKey) {
+      restoredKey = null;
       return;
     }
 
@@ -90,7 +166,17 @@ export default function QrGeneratorFeature(props: FeatureViewProps) {
           setSvgMarkup(null);
         } else {
           setErrorMsg(null);
-          setSvgMarkup(res.svg ?? null);
+          const svg = res.svg ?? null;
+          setSvgMarkup(svg);
+          if (svg) {
+            void saveQrCache({
+              text: raw,
+              svg,
+              ecSetting: ecSetting(),
+              sizeSetting: sizeSetting(),
+              savedAt: Date.now(),
+            });
+          }
         }
       } catch (err) {
         if (reqId !== latestRequestId) return;
