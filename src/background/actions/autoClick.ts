@@ -72,6 +72,7 @@ export function toggleAutoClickFloatMenu(): void {
       font-size: 10px; color: #10b981; background: rgba(16,185,129,0.12);
       border: 1px solid rgba(16,185,129,0.3); border-radius: 4px; padding: 1px 5px;
     }
+    .cap-max { font-size: 10px; color: #64748b; }
     .h-actions { display: flex; align-items: center; gap: 4px; }
     .icon-btn {
       border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.06);
@@ -125,6 +126,16 @@ export function toggleAutoClickFloatMenu(): void {
     .start-all.stop {
       border-color: rgba(244,63,94,0.5); background: rgba(244,63,94,0.18); color: #fda4af;
     }
+    .footer-right { display: flex; align-items: center; gap: 6px; }
+    .trusted-btn {
+      border: 1px solid rgba(255,255,255,0.14); background: rgba(255,255,255,0.05);
+      color: #94a3b8; border-radius: 5px; padding: 3px 7px; font-size: 10px; cursor: pointer;
+    }
+    .trusted-btn:hover { border-color: rgba(245,158,11,0.5); color: #fbbf24; }
+    .trusted-btn.on {
+      border-color: rgba(245,158,11,0.55); background: rgba(245,158,11,0.18);
+      color: #fbbf24; font-weight: 600;
+    }
     .hint { font-size: 10px; color: #64748b; }
     .picker {
       position: fixed; inset: 0; cursor: crosshair; background: rgba(0,0,0,0.22);
@@ -159,7 +170,8 @@ export function toggleAutoClickFloatMenu(): void {
     <div class="header">
       <div class="title-wrap">
         <span class="title">Auto Click</span>
-        <span class="cap">Max ~${safeMaxCps}/s</span>
+        <span class="cap">0</span>
+        <span class="cap-max">(max ${safeMaxCps}/s)</span>
       </div>
       <div class="h-actions">
         <button type="button" class="icon-btn add" title="Add target">+</button>
@@ -169,7 +181,10 @@ export function toggleAutoClickFloatMenu(): void {
     <div class="body"></div>
     <div class="footer">
       <button type="button" class="start-all">Start All</button>
-      <span class="hint">Esc: Stop All</span>
+      <div class="footer-right">
+        <button type="button" class="trusted-btn" title="Trusted mode via Chrome Debugger (isTrusted: true, works on anti-cheat canvas & cross-origin iframes)">CDP</button>
+        <span class="hint">Esc: Stop</span>
+      </div>
     </div>
   `;
 
@@ -179,36 +194,122 @@ export function toggleAutoClickFloatMenu(): void {
   (document.body || document.documentElement).appendChild(host);
 
   const headerEl = panel.querySelector('.header') as HTMLDivElement;
+  const capEl = panel.querySelector('.cap') as HTMLSpanElement;
   const bodyEl = panel.querySelector('.body') as HTMLDivElement;
   const addBtn = panel.querySelector('.add') as HTMLButtonElement;
   const closeBtn = panel.querySelector('.close') as HTMLButtonElement;
   const startAllBtn = panel.querySelector('.start-all') as HTMLButtonElement;
+  const trustedBtn = panel.querySelector('.trusted-btn') as HTMLButtonElement;
+  const hintEl = panel.querySelector('.hint') as HTMLSpanElement;
 
   let targets: ClickTarget[] = [];
   let nextId = 1;
   let rafId = 0;
+  let trustedMode = false;
+  let cdpBusy = false;
+  let rrIndex = 0;
+
+  const getMostCps = (forActiveOnly: boolean): number => {
+    const pool = forActiveOnly ? targets.filter((t) => t.active) : targets;
+    const mostCount = pool.filter((t) => t.most).length;
+    if (mostCount === 0) return 0;
+    const manualUsed = pool.filter((t) => !t.most).reduce((sum, t) => sum + t.cps, 0);
+    return Math.max(1, Math.floor(Math.max(0, safeMaxCps - manualUsed) / mostCount));
+  };
+
+  const getEffectiveCps = (t: ClickTarget, mostEach: number): number => {
+    if (t.most) return mostEach;
+    return Math.min(safeMaxCps, Math.max(1, t.cps));
+  };
 
   const stopAll = () => {
     for (const t of targets) t.active = false;
     renderRows();
   };
 
-  const dispatchClickAt = (x: number, y: number) => {
-    const stack = document.elementsFromPoint(x, y);
-    const targetEl = stack.find((el) => el !== host && !host.contains(el)) as HTMLElement | undefined;
-    if (!targetEl) return;
-    const opts: MouseEventInit = {
+  const resolveClickTarget = (
+    doc: Document,
+    cx: number,
+    cy: number,
+  ): { doc: Document; el: HTMLElement; x: number; y: number } | null => {
+    const stack = doc.elementsFromPoint(cx, cy);
+    const el = stack.find((item) => item !== host && !host.contains(item)) as HTMLElement | undefined;
+    if (!el) return null;
+    if (el.tagName === 'IFRAME') {
+      try {
+        const iframe = el as HTMLIFrameElement;
+        const innerDoc = iframe.contentDocument;
+        if (innerDoc) {
+          const rect = iframe.getBoundingClientRect();
+          const inner = resolveClickTarget(innerDoc, cx - rect.left, cy - rect.top);
+          if (inner) return inner;
+        }
+      } catch {
+        // Cross-origin iframe: cannot access contentDocument
+      }
+    }
+    return { doc, el, x: cx, y: cy };
+  };
+
+  const dispatchDomClickAt = (x: number, y: number) => {
+    const resolved = resolveClickTarget(document, x, y);
+    if (!resolved) return;
+
+    const view = resolved.doc.defaultView || window;
+    const screenX = Math.round((view.screenX ?? 0) + resolved.x);
+    const screenY = Math.round((view.screenY ?? 0) + resolved.y);
+
+    const baseMouse: MouseEventInit = {
       bubbles: true,
       cancelable: true,
-      view: window,
-      clientX: x,
-      clientY: y,
+      composed: true,
+      view,
+      clientX: resolved.x,
+      clientY: resolved.y,
+      screenX,
+      screenY,
+      button: 0,
     };
-    targetEl.dispatchEvent(new PointerEvent('pointerdown', opts));
-    targetEl.dispatchEvent(new MouseEvent('mousedown', opts));
-    targetEl.dispatchEvent(new PointerEvent('pointerup', opts));
-    targetEl.dispatchEvent(new MouseEvent('mouseup', opts));
-    targetEl.dispatchEvent(new MouseEvent('click', opts));
+
+    const basePointer: PointerEventInit = {
+      ...baseMouse,
+      pointerId: 1,
+      pointerType: 'mouse',
+      isPrimary: true,
+      width: 1,
+      height: 1,
+    };
+
+    resolved.el.dispatchEvent(new PointerEvent('pointermove', { ...basePointer, buttons: 0 }));
+    resolved.el.dispatchEvent(new MouseEvent('mousemove', { ...baseMouse, buttons: 0 }));
+    resolved.el.dispatchEvent(new PointerEvent('pointerdown', { ...basePointer, buttons: 1, pressure: 0.5 }));
+    resolved.el.dispatchEvent(new MouseEvent('mousedown', { ...baseMouse, buttons: 1, detail: 1 }));
+    resolved.el.dispatchEvent(new PointerEvent('pointerup', { ...basePointer, buttons: 0, pressure: 0 }));
+    resolved.el.dispatchEvent(new MouseEvent('mouseup', { ...baseMouse, buttons: 0, detail: 1 }));
+    resolved.el.dispatchEvent(new MouseEvent('click', { ...baseMouse, buttons: 0, detail: 1 }));
+  };
+
+  const dispatchCdpClickAt = (x: number, y: number) => {
+    if (cdpBusy) return;
+    cdpBusy = true;
+    void chrome.runtime
+      .sendMessage({ type: 'AUTO_CLICK_CDP_CLICK', x, y })
+      .then((res?: { ok?: boolean; message?: string }) => {
+        cdpBusy = false;
+        if (!res?.ok) {
+          trustedMode = false;
+          trustedBtn.classList.remove('on');
+          hintEl.textContent = res?.message ? 'CDP detached' : 'CDP error';
+          stopAll();
+        }
+      })
+      .catch(() => {
+        cdpBusy = false;
+        trustedMode = false;
+        trustedBtn.classList.remove('on');
+        hintEl.textContent = 'CDP error';
+        stopAll();
+      });
   };
 
   let lastFrame = performance.now();
@@ -218,25 +319,56 @@ export function toggleAutoClickFloatMenu(): void {
     const frameStart = performance.now();
     // Adaptive frame budget: skip excess clicks if page frame already dropped > 28ms
     const budgetMs = frameDelta > 28 ? 1.5 : 4;
+    const activeCount = targets.filter((t) => t.active).length;
 
-    for (const t of targets) {
-      if (!t.active) continue;
-      const cps = t.most ? safeMaxCps : Math.min(safeMaxCps, Math.max(1, t.cps));
-      const interval = 1000 / cps;
-      if (t.nextAt === 0) t.nextAt = now;
+    if (activeCount > 0) {
+      const mostEach = getMostCps(true);
+      const maxRounds = trustedMode ? 1 : 8;
+      let budgetExhausted = false;
 
-      let clicksThisTarget = 0;
-      while (t.nextAt <= now && clicksThisTarget < 8) {
-        if (performance.now() - frameStart >= budgetMs) {
-          t.nextAt = now + interval;
-          break;
+      for (let round = 0; round < maxRounds && !budgetExhausted; round++) {
+        let dispatchedInRound = false;
+        for (let i = 0; i < targets.length; i++) {
+          const t = targets[(rrIndex + i) % targets.length];
+          if (!t.active) continue;
+
+          const cps = getEffectiveCps(t, mostEach);
+          const interval = 1000 / cps;
+          if (t.nextAt === 0) t.nextAt = now;
+          if (t.nextAt > now) continue;
+
+          if (trustedMode && cdpBusy) {
+            budgetExhausted = true;
+            break;
+          }
+          if (!trustedMode && performance.now() - frameStart >= budgetMs) {
+            t.nextAt = now + interval;
+            budgetExhausted = true;
+            break;
+          }
+
+          if (trustedMode) {
+            dispatchCdpClickAt(t.x, t.y);
+          } else {
+            dispatchDomClickAt(t.x, t.y);
+          }
+          t.totalClicks += 1;
+          t.nextAt += interval;
+          if (now - t.nextAt > 200) t.nextAt = now + interval;
+          dispatchedInRound = true;
+
+          if (trustedMode) {
+            rrIndex = (rrIndex + i + 1) % targets.length;
+            budgetExhausted = true;
+            break;
+          }
         }
-        dispatchClickAt(t.x, t.y);
-        t.totalClicks += 1;
-        t.nextAt += interval;
-        clicksThisTarget += 1;
+        if (!dispatchedInRound) break;
       }
-      if (now - t.nextAt > 200) t.nextAt = now + interval;
+
+      if (!trustedMode && targets.length > 0) {
+        rrIndex = (rrIndex + 1) % targets.length;
+      }
     }
 
     rafId = requestAnimationFrame(tick);
@@ -282,21 +414,29 @@ export function toggleAutoClickFloatMenu(): void {
     startAllBtn.classList.toggle('stop', anyActive);
 
     if (targets.length === 0) {
+      capEl.textContent = '0';
       bodyEl.innerHTML = '<div class="empty">Click <b>+</b> above to pick a click target on screen.</div>';
       return;
     }
 
+    const mostEach = getMostCps(anyActive);
+    const pool = anyActive ? targets.filter((t) => t.active) : targets;
+    const totalUsedCps = pool.reduce((sum, t) => sum + getEffectiveCps(t, mostEach), 0);
+    capEl.textContent = String(totalUsedCps);
+
     bodyEl.innerHTML = '';
     for (const t of targets) {
+      const otherManualCps = targets.reduce((sum, item) => (item.id !== t.id && !item.most ? sum + item.cps : sum), 0);
+      const maxForThis = Math.max(1, safeMaxCps - otherManualCps);
       const row = document.createElement('div');
       row.className = 'row';
       row.innerHTML = `
         <div class="row-top">
           <span><b>#${t.id}</b> <span class="coord">(${t.x}, ${t.y})</span></span>
-          ${t.most ? `<span class="most-note">Most (~${safeMaxCps}/s)</span>` : `<span class="coord">max ${safeMaxCps}/s</span>`}
+          ${t.most ? `<span class="most-note">Most (~${mostEach}/s)</span>` : `<span class="coord">${t.cps}/s</span>`}
         </div>
         <div class="row-ctrl">
-          <input type="number" class="cps-input" min="1" max="${safeMaxCps}" value="${t.most ? safeMaxCps : t.cps}" ${t.most ? 'disabled' : ''} />
+          <input type="number" class="cps-input" min="1" max="${maxForThis}" value="${t.most ? mostEach : t.cps}" ${t.most ? 'disabled' : ''} />
           <button type="button" class="most-btn ${t.most ? 'on' : ''}">Most</button>
           <button type="button" class="mini-btn ${t.active ? 'run' : ''}">${t.active ? 'Pause' : 'Start'}</button>
           <button type="button" class="mini-btn del">×</button>
@@ -310,8 +450,8 @@ export function toggleAutoClickFloatMenu(): void {
 
       input.addEventListener('change', () => {
         const parsed = Number(input.value) || 1;
-        t.cps = Math.min(safeMaxCps, Math.max(1, Math.round(parsed)));
-        input.value = String(t.cps);
+        t.cps = Math.min(maxForThis, Math.max(1, Math.round(parsed)));
+        renderRows();
       });
 
       mostBtn.addEventListener('click', () => {
@@ -385,6 +525,35 @@ export function toggleAutoClickFloatMenu(): void {
     renderRows();
   });
 
+  trustedBtn.addEventListener('click', () => {
+    if (trustedMode) {
+      trustedMode = false;
+      trustedBtn.classList.remove('on');
+      hintEl.textContent = 'Esc: Stop';
+      void chrome.runtime.sendMessage({ type: 'AUTO_CLICK_CDP_DETACH' }).catch(() => {});
+      return;
+    }
+    hintEl.textContent = 'Attaching CDP...';
+    void chrome.runtime
+      .sendMessage({ type: 'AUTO_CLICK_CDP_ATTACH' })
+      .then((res?: { ok?: boolean; message?: string }) => {
+        if (!res?.ok) {
+          trustedMode = false;
+          trustedBtn.classList.remove('on');
+          hintEl.textContent = 'CDP failed';
+          return;
+        }
+        trustedMode = true;
+        trustedBtn.classList.add('on');
+        hintEl.textContent = 'CDP Trusted';
+      })
+      .catch(() => {
+        trustedMode = false;
+        trustedBtn.classList.remove('on');
+        hintEl.textContent = 'CDP failed';
+      });
+  });
+
   startAllBtn.addEventListener('click', () => {
     const anyActive = targets.some((t) => t.active);
     for (const t of targets) {
@@ -409,6 +578,10 @@ export function toggleAutoClickFloatMenu(): void {
   const cleanup = () => {
     cancelAnimationFrame(rafId);
     window.removeEventListener('keydown', onKeyDown, true);
+    if (trustedMode) {
+      trustedMode = false;
+      void chrome.runtime.sendMessage({ type: 'AUTO_CLICK_CDP_DETACH' }).catch(() => {});
+    }
   };
   host.__cleanup = cleanup;
 

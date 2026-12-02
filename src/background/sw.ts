@@ -1,6 +1,7 @@
 import type { SwRequest, SwResponse } from '@/platform/messaging';
 import { sortAllTabs } from './actions/sortTabs';
 import { toggleAutoClickFloatMenu } from './actions/autoClick';
+import { attachDebugger, detachDebugger, dispatchCdpClick } from './actions/cdpClick';
 import { startScreenRegionCapture } from './actions/ocrCapture';
 
 type LaunchMode = 'popup' | 'centered-window' | 'side-panel';
@@ -119,8 +120,44 @@ chrome.action.onClicked.addListener(async () => {
   }
 });
 
-chrome.runtime.onMessage.addListener((message: SwRequest | { type: 'OCR_CAPTURE_REGION'; rect: unknown }, sender, sendResponse) => {
-  if (message?.type === 'OCR_CAPTURE_REGION') {
+type AutoClickCdpMessage =
+  | { type: 'AUTO_CLICK_CDP_ATTACH' }
+  | { type: 'AUTO_CLICK_CDP_DETACH' }
+  | { type: 'AUTO_CLICK_CDP_CLICK'; x: number; y: number };
+
+chrome.runtime.onMessage.addListener(
+  (message: SwRequest | { type: 'OCR_CAPTURE_REGION'; rect: unknown } | AutoClickCdpMessage, sender, sendResponse) => {
+    if (
+      message?.type === 'AUTO_CLICK_CDP_ATTACH' ||
+      message?.type === 'AUTO_CLICK_CDP_DETACH' ||
+      message?.type === 'AUTO_CLICK_CDP_CLICK'
+    ) {
+      (async () => {
+        const tabId = sender.tab?.id;
+        if (tabId == null) {
+          sendResponse({ ok: false, message: 'No sender tab' });
+          return;
+        }
+        try {
+          if (message.type === 'AUTO_CLICK_CDP_ATTACH') {
+            await attachDebugger(tabId);
+          } else if (message.type === 'AUTO_CLICK_CDP_DETACH') {
+            await detachDebugger(tabId);
+          } else {
+            await dispatchCdpClick(tabId, message.x, message.y);
+          }
+          sendResponse({ ok: true });
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            message: err instanceof Error ? err.message : 'CDP error',
+          });
+        }
+      })();
+      return true;
+    }
+
+    if (message?.type === 'OCR_CAPTURE_REGION') {
     (async () => {
       try {
         const windowId = sender.tab?.windowId;
