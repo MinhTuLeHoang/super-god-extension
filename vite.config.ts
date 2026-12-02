@@ -25,6 +25,22 @@ export default defineConfig({
           src: '../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.jsep.wasm',
           dest: 'ort',
         },
+        {
+          src: '../node_modules/tesseract.js/dist/worker.min.js',
+          dest: 'tesseract',
+        },
+        {
+          src: '../node_modules/.pnpm/tesseract.js-core@*/node_modules/tesseract.js-core/tesseract-core-lstm.wasm.js',
+          dest: 'tesseract',
+        },
+        {
+          src: '../node_modules/.pnpm/tesseract.js-core@*/node_modules/tesseract.js-core/tesseract-core-simd-lstm.wasm.js',
+          dest: 'tesseract',
+        },
+        {
+          src: '../node_modules/.pnpm/tesseract.js-core@*/node_modules/tesseract.js-core/tesseract-core-relaxedsimd-lstm.wasm.js',
+          dest: 'tesseract',
+        },
       ],
     }),
   ],

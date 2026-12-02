@@ -5,18 +5,14 @@ import { sendSwMessage } from '@/platform/messaging';
 import { closeShellSurface } from '@/platform/closeSurface';
 import { useEscapeKey } from '@/platform/useEscapeKey';
 import { EmptyState } from '@/components/EmptyState';
-import type { CropRect, OcrTiming, OcrWorkerRequest, OcrWorkerResponse } from './ocr.worker';
+import { getLocalAssetUrl } from './assets';
+import { OcrBenchmarkView } from './benchmark/OcrBenchmarkView';
+import type { CropRect, OcrTiming } from './ocrUtils';
+import type { VieSvtrWorkerRequest, VieSvtrWorkerResponse } from './viesvtr.worker';
 
 interface PendingOcrCapture {
   dataUrl: string;
   rect: CropRect;
-}
-
-function getLocalAssetUrl(path: string): string {
-  if (typeof chrome !== 'undefined' && chrome.runtime?.getURL) {
-    return chrome.runtime.getURL(path);
-  }
-  return `/${path}`;
 }
 
 function formatKb(bytes?: number): string {
@@ -33,14 +29,15 @@ function readBlobAsDataUrl(blob: Blob): Promise<string> {
   });
 }
 
-let sharedWorker: ReturnType<typeof createWorkerClient<OcrWorkerRequest, OcrWorkerResponse>> | null =
-  null;
+let sharedWorker: ReturnType<
+  typeof createWorkerClient<VieSvtrWorkerRequest, VieSvtrWorkerResponse>
+> | null = null;
 let sharedWarmupPromise: Promise<unknown> | null = null;
 
 function getSharedOcrWorker() {
   if (!sharedWorker) {
-    sharedWorker = createWorkerClient<OcrWorkerRequest, OcrWorkerResponse>(
-      () => new Worker(new URL('./ocr.worker.ts', import.meta.url), { type: 'module' }),
+    sharedWorker = createWorkerClient<VieSvtrWorkerRequest, VieSvtrWorkerResponse>(
+      () => new Worker(new URL('./viesvtr.worker.ts', import.meta.url), { type: 'module' }),
       0,
     );
   }
@@ -55,6 +52,7 @@ function ensureWarmup(): Promise<unknown> {
         warmupOnly: true,
         ortWasmPath: getLocalAssetUrl('ort/'),
         paddleModelBaseUrl: getLocalAssetUrl('paddle/'),
+        vieSvtrModelUrl: getLocalAssetUrl('viesvtr/viesvtr_v7.onnx'),
       })
       .catch(() => {
         sharedWarmupPromise = null;
@@ -65,6 +63,7 @@ function ensureWarmup(): Promise<unknown> {
 
 export default function OcrFeature(props: FeatureViewProps) {
   let fileInputRef!: HTMLInputElement;
+  const [activeView, setActiveView] = createSignal<'scanner' | 'benchmark'>('scanner');
   const [originalPreviewUrl, setOriginalPreviewUrl] = createSignal<string | null>(null);
   const [previewUrl, setPreviewUrl] = createSignal<string | null>(null);
   const [resultText, setResultText] = createSignal('');
@@ -76,7 +75,13 @@ export default function OcrFeature(props: FeatureViewProps) {
 
   let latestReqId = 0;
 
-  useEscapeKey(() => props.onBack());
+  useEscapeKey(() => {
+    if (activeView() === 'benchmark') {
+      setActiveView('scanner');
+    } else {
+      props.onBack();
+    }
+  });
 
   const runOcr = async (dataUrl: string, rect?: CropRect) => {
     const reqId = ++latestReqId;
@@ -92,6 +97,7 @@ export default function OcrFeature(props: FeatureViewProps) {
         cropRect: rect,
         ortWasmPath: getLocalAssetUrl('ort/'),
         paddleModelBaseUrl: getLocalAssetUrl('paddle/'),
+        vieSvtrModelUrl: getLocalAssetUrl('viesvtr/viesvtr_v7.onnx'),
       });
       if (res.id !== latestReqId) return;
       if (res.error) {
@@ -105,7 +111,7 @@ export default function OcrFeature(props: FeatureViewProps) {
         console.debug('[SuperGod OCR Timing]', res.timing);
       }
       setOriginalPreviewUrl(res.originalDataUrl ?? dataUrl);
-      setPreviewUrl(res.previewDataUrl ?? null);
+      setPreviewUrl(null);
     } catch (err) {
       if (reqId !== latestReqId) return;
       props.onNotify(err instanceof Error ? err.message : 'OCR failed', 'error');
@@ -200,38 +206,64 @@ export default function OcrFeature(props: FeatureViewProps) {
   };
 
   return (
-    <div class="flex flex-col gap-3 p-3">
-      {/* Action Bar */}
-      <div class="grid grid-cols-3 gap-1.5">
-        <button
-          type="button"
-          onClick={pasteFromClipboard}
-          class="cursor-pointer rounded-md border border-white/10 bg-[#111827] px-2 py-2 text-[11px] font-medium text-slate-200 hover:border-[#f472b6]/50 hover:text-[#f472b6]"
-        >
-          Paste Image
-        </button>
-        <button
-          type="button"
-          onClick={() => fileInputRef.click()}
-          class="cursor-pointer rounded-md border border-white/10 bg-[#111827] px-2 py-2 text-[11px] font-medium text-slate-200 hover:border-[#f472b6]/50 hover:text-[#f472b6]"
-        >
-          Upload Image
-        </button>
-        <button
-          type="button"
-          onClick={startScreenScan}
-          class="cursor-pointer rounded-md border border-[#f472b6]/40 bg-[#f472b6]/15 px-2 py-2 text-[11px] font-semibold text-[#f472b6] hover:bg-[#f472b6]/25"
-        >
-          Scan Screen
-        </button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          onChange={handleFileUpload}
-          class="hidden"
+    <Show
+      when={activeView() === 'scanner'}
+      fallback={
+        <OcrBenchmarkView
+          onBackToOcr={() => setActiveView('scanner')}
+          onNotify={props.onNotify}
         />
-      </div>
+      }
+    >
+      <div class="flex flex-col gap-3 p-3">
+        {/* Action Bar */}
+        <div class="flex items-center gap-1.5">
+          <div class="grid flex-1 grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={pasteFromClipboard}
+              class="cursor-pointer rounded-md border border-white/10 bg-[#111827] px-2 py-2 text-[11px] font-medium text-slate-200 hover:border-[#f472b6]/50 hover:text-[#f472b6]"
+            >
+              Paste Image
+            </button>
+            <button
+              type="button"
+              onClick={() => fileInputRef.click()}
+              class="cursor-pointer rounded-md border border-white/10 bg-[#111827] px-2 py-2 text-[11px] font-medium text-slate-200 hover:border-[#f472b6]/50 hover:text-[#f472b6]"
+            >
+              Upload Image
+            </button>
+            <button
+              type="button"
+              onClick={startScreenScan}
+              class="cursor-pointer rounded-md border border-[#f472b6]/40 bg-[#f472b6]/15 px-2 py-2 text-[11px] font-semibold text-[#f472b6] hover:bg-[#f472b6]/25"
+            >
+              Scan Screen
+            </button>
+          </div>
+
+          <div class="group relative shrink-0">
+            <button
+              type="button"
+              aria-label="Mở trang Benchmark OCR"
+              onClick={() => setActiveView('benchmark')}
+              class="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border border-white/10 bg-[#111827] text-xs font-bold text-slate-300 hover:border-[#f472b6]/60 hover:text-[#f472b6]"
+            >
+              ?
+            </button>
+            <div class="pointer-events-none absolute top-full right-0 z-20 mt-1.5 w-48 rounded-md border border-white/15 bg-[#0f172a] px-2.5 py-1.5 text-[10px] leading-snug text-slate-200 opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+              Bấm để qua trang Benchmark các OCR model
+            </div>
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleFileUpload}
+            class="hidden"
+          />
+        </div>
 
       {/* Processed Image Preview */}
       <Show
@@ -327,5 +359,6 @@ export default function OcrFeature(props: FeatureViewProps) {
         </div>
       </Show>
     </div>
+    </Show>
   );
 }

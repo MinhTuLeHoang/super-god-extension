@@ -1,0 +1,134 @@
+[
+  {
+    "id": "01_orig_small",
+    "file": "images/01_orig_small.png",
+    "category": "existing-code",
+    "groundTruth": "261130-000000061"
+  },
+  {
+    "id": "02_orig_large",
+    "file": "images/02_orig_large.jpg",
+    "category": "existing-code",
+    "groundTruth": "261130-000000061"
+  },
+  {
+    "id": "03_dark_dim",
+    "file": "images/03_dark_dim.png",
+    "category": "existing-code",
+    "groundTruth": "261130-000000061"
+  },
+  {
+    "id": "04_bright_washed",
+    "file": "images/04_bright_washed.png",
+    "category": "existing-code",
+    "groundTruth": "261130-000000061"
+  },
+  {
+    "id": "05_noisy",
+    "file": "images/05_noisy.png",
+    "category": "existing-code",
+    "groundTruth": "261130-000000061"
+  },
+  {
+    "id": "06_blurred",
+    "file": "images/06_blurred.png",
+    "category": "existing-code",
+    "groundTruth": "261130-000000061"
+  },
+  {
+    "id": "07_inverted_dark",
+    "file": "images/07_inverted_dark.png",
+    "category": "existing-code",
+    "groundTruth": "261130-000000061"
+  },
+  {
+    "id": "08_tight_crop",
+    "file": "images/08_tight_crop.png",
+    "category": "existing-code",
+    "groundTruth": "261130-000000061"
+  },
+  {
+    "id": "vi_01_uo_clean",
+    "file": "images/vi_01_uo_clean.png",
+    "category": "vi-uo",
+    "groundTruth": "Phương hướng trường học được nước"
+  },
+  {
+    "id": "vi_02_d_stroke",
+    "file": "images/vi_02_d_stroke.png",
+    "category": "vi-d",
+    "groundTruth": "Đại học điện tử địa điểm đồng hồ"
+  },
+  {
+    "id": "vi_03_diacritics_full",
+    "file": "images/vi_03_diacritics_full.png",
+    "category": "vi-diacritics",
+    "groundTruth": "Nguyễn Thị Ánh Tuyết - Quận 1"
+  },
+  {
+    "id": "vi_04_small_ui",
+    "file": "images/vi_04_small_ui.png",
+    "category": "vi-small",
+    "groundTruth": "Cài đặt đường dẫn tương đương"
+  },
+  {
+    "id": "vi_05_dark_mode",
+    "file": "images/vi_05_dark_mode.png",
+    "category": "vi-dark",
+    "groundTruth": "Không tìm thấy phương thức thanh toán"
+  },
+  {
+    "id": "vi_06_low_contrast",
+    "file": "images/vi_06_low_contrast.png",
+    "category": "vi-low-contrast",
+    "groundTruth": "Đang xử lý dữ liệu người dùng"
+  },
+  {
+    "id": "vi_07_mixed_numbers",
+    "file": "images/vi_07_mixed_numbers.png",
+    "category": "vi-mixed",
+    "groundTruth": "Chuyển khoản 1.250.000đ lúc 14:30"
+  },
+  {
+    "id": "vi_08_multiline",
+    "file": "images/vi_08_multiline.png",
+    "category": "vi-multiline",
+    "groundTruth": "Hướng dẫn sử dụng\nBước 1: Chọn đường dẫn\nBước 2: Xác nhận được ngay"
+  },
+  {
+    "id": "en_01_clean",
+    "file": "images/en_01_clean.png",
+    "category": "en-clean",
+    "groundTruth": "The quick brown fox jumps over the lazy dog"
+  },
+  {
+    "id": "en_02_code_symbols",
+    "file": "images/en_02_code_symbols.png",
+    "category": "en-symbols",
+    "groundTruth": "const api_url = \"https://example.com/v2?ok=true\";"
+  },
+  {
+    "id": "en_03_small_ui",
+    "file": "images/en_03_small_ui.png",
+    "category": "en-small",
+    "groundTruth": "Settings > Network & Proxy Configuration"
+  },
+  {
+    "id": "en_04_dark_mode",
+    "file": "images/en_04_dark_mode.png",
+    "category": "en-dark",
+    "groundTruth": "Connection timed out after 3000ms (Retry)"
+  },
+  {
+    "id": "en_05_low_contrast",
+    "file": "images/en_05_low_contrast.png",
+    "category": "en-low-contrast",
+    "groundTruth": "Authentication token expired, please sign in"
+  },
+  {
+    "id": "en_06_multiline",
+    "file": "images/en_06_multiline.png",
+    "category": "en-multiline",
+    "groundTruth": "System Status: Operational\nLatency: 12ms | Uptime: 99.98%\nLast checked: 2026-12-02"
+  }
+]
