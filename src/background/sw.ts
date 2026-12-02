@@ -1,6 +1,7 @@
 import type { SwRequest, SwResponse } from '@/platform/messaging';
 import { sortAllTabs } from './actions/sortTabs';
 import { toggleAutoClickFloatMenu } from './actions/autoClick';
+import { toggleSearchScreenFloatMenu } from './actions/searchScreen';
 import { attachDebugger, detachDebugger, dispatchCdpClick } from './actions/cdpClick';
 import { startScreenRegionCapture } from './actions/ocrCapture';
 
@@ -11,6 +12,25 @@ const SETTINGS_CONFIG_KEY = 'feat:settings:config';
 const POPUP_WIDTH = 500;
 const POPUP_HEIGHT = 460;
 
+async function runActiveTabScript(func: () => void, label: string, successMessage: string): Promise<SwResponse> {
+  const win = await chrome.windows.getLastFocused({
+    windowTypes: ['normal'],
+    populate: true,
+  });
+  const activeTab = win?.tabs?.find((t) => t.active);
+  if (!activeTab?.id) {
+    return { ok: false, message: 'No active browser tab found' };
+  }
+  if (!activeTab.url || /^(chrome|edge|about|chrome-extension):/i.test(activeTab.url)) {
+    return { ok: false, message: `${label} cannot run on browser internal pages` };
+  }
+  await chrome.scripting.executeScript({
+    target: { tabId: activeTab.id },
+    func,
+  });
+  return { ok: true, message: successMessage };
+}
+
 const ACTION_HANDLERS: Record<string, ActionHandler> = {
   'sort-tabs': async () => {
     const { sortedCount, windowCount } = await sortAllTabs();
@@ -19,42 +39,11 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
       message: `Sorted ${sortedCount} tab(s) across ${windowCount} window(s)`,
     };
   },
-  'auto-click': async () => {
-    const win = await chrome.windows.getLastFocused({
-      windowTypes: ['normal'],
-      populate: true,
-    });
-    const activeTab = win?.tabs?.find((t) => t.active);
-    if (!activeTab?.id) {
-      return { ok: false, message: 'No active browser tab found' };
-    }
-    if (!activeTab.url || /^(chrome|edge|about|chrome-extension):/i.test(activeTab.url)) {
-      return { ok: false, message: 'Auto Click cannot run on browser internal pages' };
-    }
-    await chrome.scripting.executeScript({
-      target: { tabId: activeTab.id },
-      func: toggleAutoClickFloatMenu,
-    });
-    return { ok: true, message: 'Auto Click menu toggled' };
-  },
-  'ocr-capture-start': async () => {
-    const win = await chrome.windows.getLastFocused({
-      windowTypes: ['normal'],
-      populate: true,
-    });
-    const activeTab = win?.tabs?.find((t) => t.active);
-    if (!activeTab?.id) {
-      return { ok: false, message: 'No active browser tab found' };
-    }
-    if (!activeTab.url || /^(chrome|edge|about|chrome-extension):/i.test(activeTab.url)) {
-      return { ok: false, message: 'Screen scan cannot run on browser internal pages' };
-    }
-    await chrome.scripting.executeScript({
-      target: { tabId: activeTab.id },
-      func: startScreenRegionCapture,
-    });
-    return { ok: true, message: 'Select a region on screen' };
-  },
+  'auto-click': () => runActiveTabScript(toggleAutoClickFloatMenu, 'Auto Click', 'Auto Click menu toggled'),
+  'search-screen': () =>
+    runActiveTabScript(toggleSearchScreenFloatMenu, 'Search Screen', 'Search Screen menu toggled'),
+  'ocr-capture-start': () =>
+    runActiveTabScript(startScreenRegionCapture, 'Screen scan', 'Select a region on screen'),
 };
 
 async function openCenteredWindow(): Promise<void> {

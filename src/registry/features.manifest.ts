@@ -3,6 +3,7 @@ import { sortTabsManifest } from '@/features/sort-tabs/manifest';
 import { quickNoteManifest } from '@/features/quick-note/manifest';
 import { settingsManifest } from '@/features/settings/manifest';
 import { autoClickManifest } from '@/features/auto-click/manifest';
+import { searchScreenManifest } from '@/features/search-screen/manifest';
 import { qrGeneratorManifest } from '@/features/qr-generator/manifest';
 import { ocrManifest } from '@/features/ocr/manifest';
 
@@ -15,6 +16,7 @@ export const featureRegistry: FeatureManifest[] = [
   sortTabsManifest,
   quickNoteManifest,
   autoClickManifest,
+  searchScreenManifest,
   qrGeneratorManifest,
   ocrManifest,
   settingsManifest,
