@@ -100,7 +100,7 @@ async function ne(){const t=await chrome.tabs.query({}),r=new Map;for(const s of
       display: flex; align-items: center; justify-content: center;
       box-shadow: 0 2px 10px rgba(0,0,0,0.45); pointer-events: auto; cursor: move;
     }
-    .marker.running { background: rgba(0,243,255,0.95); animation: pulse 0.8s infinite alternate; }
+    .marker.running { background: rgba(0,243,255,0.95); pointer-events: none; animation: pulse 0.8s infinite alternate; }
     @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.16); } }
   `,f.appendChild(y);const x=document.createElement("div"),m=document.createElement("div");m.className="picker",m.innerHTML='<div class="picker-banner">Click anywhere on page to add Auto Click target (Esc to cancel)</div>';const d=document.createElement("div");d.className="panel",d.innerHTML=`
     <div class="header">

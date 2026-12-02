@@ -1,4 +1,4 @@
-# AGENT.md — Super God Extension Workflow
+# AGENTS.md — Super God Extension Workflow
 
 ## 1. Git Branch Rule
 - Never edit or commit directly on `master`.

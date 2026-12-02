@@ -154,7 +154,7 @@ export function toggleAutoClickFloatMenu(): void {
       display: flex; align-items: center; justify-content: center;
       box-shadow: 0 2px 10px rgba(0,0,0,0.45); pointer-events: auto; cursor: move;
     }
-    .marker.running { background: rgba(0,243,255,0.95); animation: pulse 0.8s infinite alternate; }
+    .marker.running { background: rgba(0,243,255,0.95); pointer-events: none; animation: pulse 0.8s infinite alternate; }
     @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.16); } }
   `;
   shadow.appendChild(style);
