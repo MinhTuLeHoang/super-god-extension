@@ -368,6 +368,24 @@ export default function AutoLoginFeature(props: FeatureViewProps) {
     }
   };
 
+  const formatLogLine = (l: AutoLoginLog) =>
+    `[${new Date(l.timestamp).toLocaleTimeString()}] ${l.ruleName} [${l.step}] ${l.detail}`;
+
+  const copyText = async (text: string, msg: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      props.onNotify(msg, 'success');
+    } catch {
+      props.onNotify('Failed to copy logs', 'error');
+    }
+  };
+
+  const copyLogs = async () => {
+    const items = logs();
+    if (items.length === 0) return;
+    await copyText(items.map(formatLogLine).join('\n'), 'Logs copied to clipboard');
+  };
+
   const clearLogs = async () => {
     setLogs([]);
     await storage.remove('logs');
@@ -788,13 +806,22 @@ export default function AutoLoginFeature(props: FeatureViewProps) {
               <div class="mb-1.5 flex items-center justify-between">
                 <span class="font-medium text-slate-300">Recent Activity</span>
                 <Show when={logs().length > 0}>
-                  <button
-                    type="button"
-                    onClick={() => void clearLogs()}
-                    class="text-[11px] text-slate-400 hover:text-rose-300"
-                  >
-                    Clear
-                  </button>
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void copyLogs()}
+                      class="text-[11px] text-cyan-300 hover:text-cyan-200"
+                    >
+                      Copy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void clearLogs()}
+                      class="text-[11px] text-slate-400 hover:text-rose-300"
+                    >
+                      Clear
+                    </button>
+                  </div>
                 </Show>
               </div>
               <Show
@@ -805,13 +832,26 @@ export default function AutoLoginFeature(props: FeatureViewProps) {
                   <For each={logs()}>
                     {(log) => (
                       <div class="rounded border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 text-[11px]">
-                        <div class="flex items-center justify-between">
+                        <div class="flex items-center justify-between gap-2">
                           <span class="font-medium text-slate-200">{log.ruleName}</span>
-                          <span class="text-[10px] text-slate-500">
-                            {new Date(log.timestamp).toLocaleTimeString()}
-                          </span>
+                          <div class="flex items-center gap-1.5">
+                            <span class="text-[10px] text-slate-500">
+                              {new Date(log.timestamp).toLocaleTimeString()}
+                            </span>
+                            <button
+                              type="button"
+                              title="Copy log"
+                              onClick={() => void copyText(formatLogLine(log), 'Log copied')}
+                              class="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-cyan-300"
+                            >
+                              <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                              </svg>
+                            </button>
+                          </div>
                         </div>
-                        <div class="text-slate-400">
+                        <div class="break-words [overflow-wrap:anywhere] text-slate-400">
                           <span class={getLogStepClass(log.step)}>[{log.step}]</span> {log.detail}
                         </div>
                       </div>

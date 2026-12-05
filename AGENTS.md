@@ -27,3 +27,9 @@ bash scripts/reload-extension.sh
 ```
 - The script automatically detects `Microsoft Edge` or `Google Chrome`, opens `edge://extensions` / `chrome://extensions` in the background if needed, clicks Reload on `Super God`, and closes the temporary tab if it created one.
 - Do not skip this step and ask the user to reload manually unless `scripts/reload-extension.sh` fails.
+
+## 5. Version Bump on Merge to `master`
+- Every time a branch is merged into `master`, bump the version in both `public/manifest.json` and `package.json` (and rebuild `build/` so `build/manifest.json` matches) according to SemVer:
+  - **PATCH** (`x.y.Z`): hotfixes, bugfixes, small tweaks or refactors.
+  - **MINOR** (`x.Y.0`): new features or significant enhancements.
+  - **MAJOR** (`X.0.0`): breaking changes or major architecture/UI overhauls.

@@ -54,10 +54,12 @@ export default defineConfig({
         popup: './src/shell/popup.html',
         sidepanel: './src/sidepanel/sidepanel.html',
         sw: './src/background/sw.ts',
+        autoLoginContent: './src/content/autoLoginContent.ts',
       },
       output: {
         entryFileNames: (chunkInfo) => {
           if (chunkInfo.name === 'sw') return 'sw.js';
+          if (chunkInfo.name === 'autoLoginContent') return 'autoLoginContent.js';
           if (chunkInfo.name === 'popup') return 'assets/popup.js';
           if (chunkInfo.name === 'sidepanel') return 'assets/sidepanel.js';
           return 'assets/[name]-[hash].js';

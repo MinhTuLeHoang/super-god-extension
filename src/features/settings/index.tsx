@@ -67,10 +67,10 @@ const PROTECTED_KEYS = new Set([
 const OWNER_COLORS: Record<string, string> = {
   'feat:quick-note': '#00f3ff',
   'feat:qr-generator': '#22d3ee',
-  'feat:settings': '#a855f7',
+  'feat:settings': '#ffffff',
   'feat:sort-tabs': '#f59e0b',
   shell: '#3b82f6',
-  indexeddb: '#10b981',
+  indexeddb: '#94a3b8',
   other: '#64748b',
 };
 
@@ -112,6 +112,23 @@ function getOwnerColor(ownerId: string): string {
     hash = (hash * 31 + ownerId.charCodeAt(i)) | 0;
   }
   return FALLBACK_PALETTE[Math.abs(hash) % FALLBACK_PALETTE.length];
+}
+
+function getOwnerSortPriority(id: string): number {
+  if (id === 'indexeddb' || id === 'indexeddb-origin') return 0;
+  if (id === 'feat:settings') return 1;
+  return 2;
+}
+
+function compareByOwnerPriorityAndBytes(
+  aId: string,
+  aBytes: number,
+  bId: string,
+  bBytes: number,
+): number {
+  const priorityDiff = getOwnerSortPriority(aId) - getOwnerSortPriority(bId);
+  if (priorityDiff !== 0) return priorityDiff;
+  return bBytes - aBytes;
 }
 
 function measureEntryBytes(key: string, value: unknown): number {
@@ -349,7 +366,9 @@ export default function SettingsFeature(props: FeatureViewProps) {
       group.entries.push(entry);
     }
 
-    return Array.from(map.values()).sort((a, b) => b.totalBytes - a.totalBytes);
+    return Array.from(map.values()).sort((a, b) =>
+      compareByOwnerPriorityAndBytes(a.ownerId, a.totalBytes, b.ownerId, b.totalBytes),
+    );
   });
 
   const barSegments = createMemo<BarSegment[]>(() => {
@@ -376,7 +395,9 @@ export default function SettingsFeature(props: FeatureViewProps) {
       });
     }
 
-    return segments.sort((a, b) => b.bytes - a.bytes);
+    return segments.sort((a, b) =>
+      compareByOwnerPriorityAndBytes(a.id, a.bytes, b.id, b.bytes),
+    );
   });
 
   return (
