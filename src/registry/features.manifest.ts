@@ -6,6 +6,7 @@ import { autoClickManifest } from '@/features/auto-click/manifest';
 import { searchScreenManifest } from '@/features/search-screen/manifest';
 import { qrGeneratorManifest } from '@/features/qr-generator/manifest';
 import { ocrManifest } from '@/features/ocr/manifest';
+import { autoLoginManifest } from '@/features/auto-login/manifest';
 
 /**
  * O(1) Cold Start Registry:
@@ -19,5 +20,6 @@ export const featureRegistry: FeatureManifest[] = [
   searchScreenManifest,
   qrGeneratorManifest,
   ocrManifest,
+  autoLoginManifest,
   settingsManifest,
 ];

@@ -4,6 +4,7 @@ import { toggleAutoClickFloatMenu } from './actions/autoClick';
 import { toggleSearchScreenFloatMenu } from './actions/searchScreen';
 import { attachDebugger, detachDebugger, dispatchCdpClick } from './actions/cdpClick';
 import { startScreenRegionCapture } from './actions/ocrCapture';
+import { initAutoLoginListeners, runAutoLoginForTab } from './actions/autoLogin';
 
 type LaunchMode = 'popup' | 'centered-window' | 'side-panel';
 type ActionHandler = (payload?: unknown) => Promise<SwResponse>;
@@ -44,6 +45,17 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
     runActiveTabScript(toggleSearchScreenFloatMenu, 'Search Screen', 'Search Screen menu toggled'),
   'ocr-capture-start': () =>
     runActiveTabScript(startScreenRegionCapture, 'Screen scan', 'Select a region on screen'),
+  'auto-login-test': async () => {
+    const win = await chrome.windows.getLastFocused({
+      windowTypes: ['normal'],
+      populate: true,
+    });
+    const activeTab = win?.tabs?.find((t) => t.active);
+    if (!activeTab?.id || !activeTab.url || !/^https?:\/\//i.test(activeTab.url)) {
+      return { ok: false, message: 'Active tab is not an HTTP/HTTPS page' };
+    }
+    return await runAutoLoginForTab(activeTab.id, activeTab.url, true);
+  },
 };
 
 async function openCenteredWindow(): Promise<void> {
@@ -92,6 +104,7 @@ async function syncLaunchBehavior(mode?: LaunchMode): Promise<void> {
 }
 
 void syncLaunchBehavior();
+initAutoLoginListeners();
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'local') return;
