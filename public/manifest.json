@@ -40,7 +40,17 @@
     "activeTab",
     "scripting",
     "clipboardRead",
-    "debugger"
+    "debugger",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "https://login.microsoftonline.com/*",
+    "https://*.zalopay.vn/*",
+    "https://*.vng.com.vn/*"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"

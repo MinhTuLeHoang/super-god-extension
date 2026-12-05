@@ -13,7 +13,8 @@ export function computeTooltipPosition(container: HTMLElement, target: HTMLEleme
   const box = container.getBoundingClientRect();
   const rect = target.getBoundingClientRect();
   const centerX = rect.left - box.left + rect.width / 2;
-  const align = centerX < 70 ? 'left' : centerX > box.width - 70 ? 'right' : 'center';
+  const align =
+    centerX < box.width * 0.35 ? 'left' : centerX > box.width * 0.65 ? 'right' : 'center';
   const x =
     align === 'left'
       ? Math.max(0, rect.left - box.left)
@@ -41,7 +42,7 @@ export function Tooltip(props: TooltipProps) {
   return (
     <Show when={props.visible}>
       <div
-        class={`pointer-events-none absolute bottom-full z-20 mb-2 flex items-center gap-1.5 rounded-md border border-white/15 bg-[#0b0f19] px-2.5 py-1 text-[11px] whitespace-nowrap text-slate-100 shadow-xl ${
+        class={`pointer-events-none absolute bottom-full z-20 mb-2 flex w-max max-w-[260px] items-center gap-1.5 rounded-md border border-white/15 bg-[#0b0f19] px-2.5 py-1.5 text-[11px] leading-snug whitespace-normal text-slate-100 shadow-xl ${
           props.position.align === 'center'
             ? '-translate-x-1/2'
             : props.position.align === 'right'
