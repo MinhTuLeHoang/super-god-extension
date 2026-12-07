@@ -1,1 +1,1 @@
-import{r as o,c as a,A as r}from"./chunk-AppShell-UtMxqUzj.js";new URLSearchParams(window.location.search).get("mode")==="overlay"&&document.body.classList.add("overlay-mode");const e=document.getElementById("root");e&&o(()=>a(r,{}),e);
+import{r as o,c as a,A as r}from"./chunk-AppShell-CFw-U1zv.js";new URLSearchParams(window.location.search).get("mode")==="overlay"&&document.body.classList.add("overlay-mode");const e=document.getElementById("root");e&&o(()=>a(r,{}),e);
