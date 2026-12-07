@@ -2,16 +2,24 @@ import { For, Index, Show, createMemo, createSignal, onCleanup, onMount } from '
 import type { FeatureViewProps } from '@/registry/types';
 import { createFeatureStorage } from '@/platform/storage';
 import { sendSwMessage } from '@/platform/messaging';
+import { closeShellSurface } from '@/platform/closeSurface';
+import { createWorkerClient } from '@/platform/compute/worker-client';
 import { useEscapeKey } from '@/platform/useEscapeKey';
 import { ConfirmButton } from '@/components/ConfirmButton';
 import { EmptyState } from '@/components/EmptyState';
 import { Tooltip, type TooltipPosition, computeTooltipPosition } from '@/components/Tooltip';
+import { getLocalAssetUrl } from '@/features/ocr/assets';
+import type { CropRect } from '@/features/ocr/ocrUtils';
+import type { VieSvtrWorkerRequest, VieSvtrWorkerResponse } from '@/features/ocr/viesvtr.worker';
 import {
   AUTO_LOGIN_LOGS_KEY,
   DEFAULT_AUTO_LOGIN_CONFIG,
   DEFAULT_MICROSOFT_RULE,
   DEFAULT_TEXT_PATTERNS,
+  buildExportPayload,
   extractOriginPattern,
+  isDuplicateRule,
+  parseImportPayload,
   type AutoLoginConfig,
   type AutoLoginField,
   type AutoLoginLog,
@@ -21,6 +29,29 @@ import {
 const storage = createFeatureStorage('auto-login');
 
 type SubTab = 'rules' | 'settings';
+
+interface RuleEditorDraft {
+  editingId: string;
+  name: string;
+  urlPattern: string;
+  textPatterns: string;
+  fields: AutoLoginField[];
+  customSelector: string;
+  onlyWhenChained: boolean;
+  skipIfPasswordVisible: boolean;
+  postLoginLanded: string;
+  postLoginRedirect: string;
+}
+
+interface PendingPickResult {
+  text: string;
+  selector: string;
+}
+
+interface PendingOcrCapture {
+  dataUrl: string;
+  rect: CropRect;
+}
 
 export default function AutoLoginFeature(props: FeatureViewProps) {
   const [config, setConfig] = createSignal<AutoLoginConfig>(DEFAULT_AUTO_LOGIN_CONFIG);
@@ -44,12 +75,15 @@ export default function AutoLoginFeature(props: FeatureViewProps) {
   const [cooldownSecInput, setCooldownSecInput] = createSignal('15');
   const [maxWaitSecInput, setMaxWaitSecInput] = createSignal('10');
   const [runningTest, setRunningTest] = createSignal(false);
+  const [ocrBusy, setOcrBusy] = createSignal(false);
   const [tooltipText, setTooltipText] = createSignal<string | null>(null);
   const [tooltipPos, setTooltipPos] = createSignal<TooltipPosition>({ x: 0, arrowX: 0, align: 'center' });
   const [fieldsTooltipText, setFieldsTooltipText] = createSignal<string | null>(null);
   const [fieldsTooltipPos, setFieldsTooltipPos] = createSignal<TooltipPosition>({ x: 0, arrowX: 0, align: 'center' });
+  const [ioMenu, setIoMenu] = createSignal<'import' | 'export' | null>(null);
   let settingsRowRef: HTMLDivElement | undefined;
   let fieldsBoxRef: HTMLDivElement | undefined;
+  let importFileRef: HTMLInputElement | undefined;
 
   const showHelpTooltip = (text: string, target: HTMLElement) => {
     if (!settingsRowRef) return;
@@ -70,6 +104,98 @@ export default function AutoLoginFeature(props: FeatureViewProps) {
       props.onBack();
     }
   });
+
+  const saveEditorDraft = async () => {
+    const draft: RuleEditorDraft = {
+      editingId: editingId() ?? 'new',
+      name: nameInput(),
+      urlPattern: urlPatternInput(),
+      textPatterns: textPatternsInput(),
+      fields: fieldsInput(),
+      customSelector: customSelectorInput(),
+      onlyWhenChained: onlyWhenChainedInput(),
+      skipIfPasswordVisible: skipIfPasswordInput(),
+      postLoginLanded: postLoginLandedInput(),
+      postLoginRedirect: postLoginRedirectInput(),
+    };
+    await storage.set('pendingDraft', draft);
+  };
+
+  const restoreEditorDraft = (draft: RuleEditorDraft) => {
+    setEditingId(draft.editingId);
+    setNameInput(draft.name);
+    setUrlPatternInput(draft.urlPattern);
+    setTextPatternsInput(draft.textPatterns);
+    setFieldsInput(draft.fields ?? []);
+    setCustomSelectorInput(draft.customSelector);
+    setOnlyWhenChainedInput(draft.onlyWhenChained);
+    setSkipIfPasswordInput(draft.skipIfPasswordVisible);
+    setPostLoginLandedInput(draft.postLoginLanded);
+    setPostLoginRedirectInput(draft.postLoginRedirect);
+  };
+
+  const applyDetectedTargetText = (detectedText: string) => {
+    const clean = detectedText.replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const current = textPatternsInput().trim();
+    const defaultStr = DEFAULT_TEXT_PATTERNS.join(', ');
+    if (!current || current === defaultStr) {
+      setTextPatternsInput(clean);
+    } else {
+      const parts = current.split(',').map((s) => s.trim()).filter(Boolean);
+      if (!parts.some((p) => p.toLowerCase() === clean.toLowerCase())) {
+        setTextPatternsInput(`${clean}, ${current}`);
+      }
+    }
+  };
+
+  const consumePendingResults = async () => {
+    const pick = await storage.get<PendingPickResult | null>('pendingPickResult', null);
+    if (pick) {
+      const draft = await storage.get<RuleEditorDraft | null>('pendingDraft', null);
+      await storage.remove('pendingPickResult');
+      await storage.remove('pendingDraft');
+      if (draft) restoreEditorDraft(draft);
+      if (pick.text) applyDetectedTargetText(pick.text);
+      if (pick.selector) setCustomSelectorInput(pick.selector);
+      props.onNotify(`Picked: ${pick.text || pick.selector}`, 'success');
+      return;
+    }
+
+    const ocrCap = await storage.get<PendingOcrCapture | null>('pendingOcrCapture', null);
+    if (ocrCap) {
+      const draft = await storage.get<RuleEditorDraft | null>('pendingDraft', null);
+      await storage.remove('pendingOcrCapture');
+      await storage.remove('pendingDraft');
+      if (draft) restoreEditorDraft(draft);
+      setOcrBusy(true);
+      try {
+        const worker = createWorkerClient<VieSvtrWorkerRequest, VieSvtrWorkerResponse>(
+          () => new Worker(new URL('../ocr/viesvtr.worker.ts', import.meta.url), { type: 'module' }),
+          0,
+        );
+        const res = await worker.run({
+          id: Date.now(),
+          imageDataUrl: ocrCap.dataUrl,
+          cropRect: ocrCap.rect,
+          ortWasmPath: getLocalAssetUrl('ort/'),
+          paddleModelBaseUrl: getLocalAssetUrl('paddle/'),
+          vieSvtrModelUrl: getLocalAssetUrl('viesvtr/viesvtr_v7.onnx'),
+        });
+        const recognized = (res.text ?? '').replace(/\s+/g, ' ').trim();
+        if (recognized) {
+          applyDetectedTargetText(recognized);
+          props.onNotify(`OCR detected: "${recognized}"`, 'success');
+        } else {
+          props.onNotify(res.error ?? 'OCR could not read text from region', 'error');
+        }
+      } catch (err) {
+        props.onNotify(err instanceof Error ? err.message : 'OCR failed', 'error');
+      } finally {
+        setOcrBusy(false);
+      }
+    }
+  };
 
   onMount(async () => {
     const savedConfig = await storage.get<AutoLoginConfig>('config', DEFAULT_AUTO_LOGIN_CONFIG);
@@ -99,11 +225,17 @@ export default function AutoLoginFeature(props: FeatureViewProps) {
     const savedLogs = await storage.get<AutoLoginLog[]>('logs', []);
     setLogs(Array.isArray(savedLogs) ? savedLogs : []);
 
+    await consumePendingResults();
+
     if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
       const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
-        if (area === 'local' && changes[AUTO_LOGIN_LOGS_KEY]) {
+        if (area !== 'local') return;
+        if (changes[AUTO_LOGIN_LOGS_KEY]) {
           const next = changes[AUTO_LOGIN_LOGS_KEY].newValue;
           setLogs(Array.isArray(next) ? (next as AutoLoginLog[]) : []);
+        }
+        if (changes['feat:auto-login:pendingPickResult']?.newValue || changes['feat:auto-login:pendingOcrCapture']?.newValue) {
+          void consumePendingResults();
         }
       };
       chrome.storage.onChanged.addListener(listener);
@@ -337,6 +469,39 @@ export default function AutoLoginFeature(props: FeatureViewProps) {
     }
   };
 
+  const startPickTarget = async () => {
+    try {
+      await saveEditorDraft();
+      const res = await sendSwMessage({ type: 'EXECUTE_ACTION', actionId: 'auto-login-pick-start' });
+      if (!res.ok) {
+        props.onNotify(res.message ?? 'Cannot start element picker', 'error');
+        return;
+      }
+      props.onNotify(res.message ?? 'Click target button on screen', 'info');
+      closeShellSurface();
+    } catch (err) {
+      props.onNotify(err instanceof Error ? err.message : 'Picker failed', 'error');
+    }
+  };
+
+  const startOcrTarget = async () => {
+    try {
+      await saveEditorDraft();
+      await storage.set('pendingCaptureMode', 'ocr');
+      const res = await sendSwMessage({ type: 'EXECUTE_ACTION', actionId: 'ocr-capture-start' });
+      if (!res.ok) {
+        await storage.remove('pendingCaptureMode');
+        props.onNotify(res.message ?? 'Cannot start OCR capture', 'error');
+        return;
+      }
+      props.onNotify(res.message ?? 'Drag region on screen', 'info');
+      closeShellSurface();
+    } catch (err) {
+      await storage.remove('pendingCaptureMode');
+      props.onNotify(err instanceof Error ? err.message : 'OCR capture failed', 'error');
+    }
+  };
+
   const saveGlobalSettings = async () => {
     const domains = domainsInput()
       .split(',')
@@ -390,6 +555,111 @@ export default function AutoLoginFeature(props: FeatureViewProps) {
     setLogs([]);
     await storage.remove('logs');
     props.onNotify('Logs cleared', 'info');
+  };
+
+  const downloadRulesJson = (items: AutoLoginRule[], filename: string) => {
+    const payload = buildExportPayload(items);
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const exportAllRulesToFile = () => {
+    setIoMenu(null);
+    const items = sortedRules();
+    if (items.length === 0) {
+      props.onNotify('No rules to export', 'info');
+      return;
+    }
+    downloadRulesJson(items, 'auto-login-rules.json');
+    props.onNotify(`Exported ${items.length} rule(s) to file`, 'success');
+  };
+
+  const exportAllRulesToClipboard = async () => {
+    setIoMenu(null);
+    const items = sortedRules();
+    if (items.length === 0) {
+      props.onNotify('No rules to export', 'info');
+      return;
+    }
+    const payload = buildExportPayload(items);
+    await copyText(JSON.stringify(payload, null, 2), `Copied ${items.length} rule(s) JSON to clipboard`);
+  };
+
+  const exportSingleRule = async (rule: AutoLoginRule) => {
+    const payload = buildExportPayload([rule]);
+    await copyText(JSON.stringify(payload, null, 2), `Copied "${rule.name}" JSON to clipboard`);
+  };
+
+  const importFromJsonText = async (text: string) => {
+    const parsed = parseImportPayload(text);
+    if (!parsed || parsed.length === 0) {
+      props.onNotify('Invalid JSON or empty items list', 'error');
+      return;
+    }
+
+    const existing = config().rules;
+    const added: AutoLoginRule[] = [];
+    let skippedCount = 0;
+
+    for (const incoming of parsed) {
+      const pool = [...existing, ...added];
+      if (pool.some((r) => isDuplicateRule(r, incoming))) {
+        skippedCount++;
+        continue;
+      }
+      const idConflict = pool.some((r) => r.id === incoming.id);
+      added.push(idConflict ? { ...incoming, id: crypto.randomUUID() } : incoming);
+    }
+
+    if (added.length === 0) {
+      props.onNotify(`All ${skippedCount} rule(s) already exist`, 'info');
+      return;
+    }
+
+    await persistConfig({ ...config(), rules: [...existing, ...added] });
+
+    for (const rule of added) {
+      await ensureHostPermission(rule.urlPattern);
+    }
+
+    const summary =
+      skippedCount > 0
+        ? `Imported ${added.length} rule(s), skipped ${skippedCount} duplicate(s)`
+        : `Imported ${added.length} rule(s)`;
+    props.onNotify(summary, 'success');
+  };
+
+  const importFromClipboard = async () => {
+    setIoMenu(null);
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        props.onNotify('Clipboard is empty', 'error');
+        return;
+      }
+      await importFromJsonText(text);
+    } catch {
+      props.onNotify('Failed to read clipboard', 'error');
+    }
+  };
+
+  const handleImportFile = async (e: Event & { currentTarget: HTMLInputElement }) => {
+    setIoMenu(null);
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file) return;
+
+    try {
+      const text = await file.text();
+      await importFromJsonText(text);
+    } catch {
+      props.onNotify('Failed to read import file', 'error');
+    }
   };
 
   return (
@@ -532,7 +802,26 @@ export default function AutoLoginFeature(props: FeatureViewProps) {
           </div>
 
           <div class="space-y-2 rounded-md border border-slate-800 bg-slate-900/50 p-2.5">
-            <div class="text-[11px] font-medium text-cyan-300/90">2. Click Button / Target (after fill)</div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[11px] font-medium text-cyan-300/90">2. Click Button / Target (after fill)</span>
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void startPickTarget()}
+                  class="rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+                >
+                  🎯 Pick
+                </button>
+                <button
+                  type="button"
+                  disabled={ocrBusy()}
+                  onClick={() => void startOcrTarget()}
+                  class="rounded border border-pink-500/40 bg-pink-500/10 px-2 py-0.5 text-[10px] font-medium text-pink-300 hover:bg-pink-500/20 disabled:opacity-50"
+                >
+                  {ocrBusy() ? 'OCR...' : '📷 OCR'}
+                </button>
+              </div>
+            </div>
             <div>
               <label class="mb-1 block text-slate-400">Target Keywords (comma-separated)</label>
               <input
@@ -647,10 +936,74 @@ export default function AutoLoginFeature(props: FeatureViewProps) {
         </div>
 
         <Show when={subTab() === 'rules'}>
-          <div class="flex items-center justify-between gap-2 px-4 py-2.5">
-            <span class="text-[11px] text-slate-400">
-              Matches URL (* wildcard or /regex/i), searches keywords &amp; CDP clicks.
-            </span>
+          <input
+            ref={importFileRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={(e) => void handleImportFile(e)}
+            class="hidden"
+          />
+          <div class="relative flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+            <div class="flex items-center gap-1.5">
+              <div class="relative">
+                <button
+                  type="button"
+                  onClick={() => setIoMenu(ioMenu() === 'import' ? null : 'import')}
+                  class="rounded-md border border-slate-700 bg-slate-800/70 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-cyan-400/50 hover:text-white"
+                >
+                  Import ▾
+                </button>
+                <Show when={ioMenu() === 'import'}>
+                  <div class="absolute left-0 top-full z-20 mt-1 w-36 rounded-md border border-slate-700 bg-[#0d1524] p-1 shadow-xl">
+                    <button
+                      type="button"
+                      onClick={() => void importFromClipboard()}
+                      class="block w-full rounded px-2.5 py-1.5 text-left text-[11px] text-slate-200 hover:bg-slate-800 hover:text-cyan-300"
+                    >
+                      From Clipboard
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIoMenu(null);
+                        importFileRef?.click();
+                      }}
+                      class="block w-full rounded px-2.5 py-1.5 text-left text-[11px] text-slate-200 hover:bg-slate-800 hover:text-cyan-300"
+                    >
+                      From File (.json)
+                    </button>
+                  </div>
+                </Show>
+              </div>
+
+              <div class="relative">
+                <button
+                  type="button"
+                  onClick={() => setIoMenu(ioMenu() === 'export' ? null : 'export')}
+                  class="rounded-md border border-slate-700 bg-slate-800/70 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-cyan-400/50 hover:text-white"
+                >
+                  Export ▾
+                </button>
+                <Show when={ioMenu() === 'export'}>
+                  <div class="absolute left-0 top-full z-20 mt-1 w-36 rounded-md border border-slate-700 bg-[#0d1524] p-1 shadow-xl">
+                    <button
+                      type="button"
+                      onClick={() => void exportAllRulesToClipboard()}
+                      class="block w-full rounded px-2.5 py-1.5 text-left text-[11px] text-slate-200 hover:bg-slate-800 hover:text-cyan-300"
+                    >
+                      Copy JSON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={exportAllRulesToFile}
+                      class="block w-full rounded px-2.5 py-1.5 text-left text-[11px] text-slate-200 hover:bg-slate-800 hover:text-cyan-300"
+                    >
+                      Download (.json)
+                    </button>
+                  </div>
+                </Show>
+              </div>
+            </div>
             <div class="flex shrink-0 gap-1.5">
               <button
                 type="button"
@@ -709,6 +1062,17 @@ export default function AutoLoginFeature(props: FeatureViewProps) {
                           }`}
                         >
                           {rule.enabled ? 'On' : 'Off'}
+                        </button>
+                        <button
+                          type="button"
+                          title="Copy rule JSON to clipboard"
+                          onClick={() => void exportSingleRule(rule)}
+                          class="rounded border border-slate-700 p-1 text-slate-300 hover:border-cyan-400/50 hover:text-cyan-300"
+                        >
+                          <svg class="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                          </svg>
                         </button>
                         <button
                           type="button"

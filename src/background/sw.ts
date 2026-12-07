@@ -56,6 +56,26 @@ const ACTION_HANDLERS: Record<string, ActionHandler> = {
     }
     return await runAutoLoginForTab(activeTab.id, activeTab.url, true);
   },
+  'auto-login-pick-start': async () => {
+    const win = await chrome.windows.getLastFocused({
+      windowTypes: ['normal'],
+      populate: true,
+    });
+    const activeTab = win?.tabs?.find((t) => t.active);
+    if (!activeTab?.id || !activeTab.url || !/^https?:\/\//i.test(activeTab.url)) {
+      return { ok: false, message: 'Active tab is not an HTTP/HTTPS page' };
+    }
+    try {
+      await chrome.tabs.sendMessage(activeTab.id, { type: 'AUTO_LOGIN_START_PICKER' }, { frameId: 0 });
+    } catch {
+      await chrome.scripting.executeScript({
+        target: { tabId: activeTab.id, frameIds: [0] },
+        files: ['autoLoginContent.js'],
+      });
+      await chrome.tabs.sendMessage(activeTab.id, { type: 'AUTO_LOGIN_START_PICKER' }, { frameId: 0 });
+    }
+    return { ok: true, message: 'Click target button on screen (Esc to cancel)' };
+  },
 };
 
 async function openCenteredWindow(): Promise<void> {
@@ -122,13 +142,35 @@ chrome.action.onClicked.addListener(async () => {
   }
 });
 
+async function reopenFeatureSurface(windowId?: number): Promise<void> {
+  const mode = await getLaunchMode();
+  if (mode === 'side-panel') return;
+  if (mode === 'popup' && typeof chrome.action.openPopup === 'function') {
+    try {
+      await chrome.action.openPopup({ windowId });
+      return;
+    } catch {
+      // Fallback to centered window if openPopup is blocked without user gesture
+    }
+  }
+  await openCenteredWindow();
+}
+
 type AutoClickCdpMessage =
   | { type: 'AUTO_CLICK_CDP_ATTACH' }
   | { type: 'AUTO_CLICK_CDP_DETACH' }
   | { type: 'AUTO_CLICK_CDP_CLICK'; x: number; y: number };
 
 chrome.runtime.onMessage.addListener(
-  (message: SwRequest | { type: 'OCR_CAPTURE_REGION'; rect: unknown } | AutoClickCdpMessage, sender, sendResponse) => {
+  (
+    message:
+      | SwRequest
+      | { type: 'OCR_CAPTURE_REGION'; rect: unknown }
+      | { type: 'AUTO_LOGIN_PICKED'; text: string; selector: string }
+      | AutoClickCdpMessage,
+    sender,
+    sendResponse,
+  ) => {
     if (
       message?.type === 'AUTO_CLICK_CDP_ATTACH' ||
       message?.type === 'AUTO_CLICK_CDP_DETACH' ||
@@ -159,25 +201,48 @@ chrome.runtime.onMessage.addListener(
       return true;
     }
 
+    if (message?.type === 'AUTO_LOGIN_PICKED') {
+      (async () => {
+        try {
+          await chrome.storage.local.set({
+            'feat:auto-login:pendingPickResult': {
+              text: message.text,
+              selector: message.selector,
+              ts: Date.now(),
+            },
+            'shell:pendingFeature': 'auto-login',
+          });
+          await reopenFeatureSurface(sender.tab?.windowId);
+        } catch {
+          // Non-fatal
+        }
+      })();
+      return false;
+    }
+
     if (message?.type === 'OCR_CAPTURE_REGION') {
     (async () => {
       try {
         const windowId = sender.tab?.windowId;
         const dataUrl = await chrome.tabs.captureVisibleTab(windowId as number, { format: 'png' });
+        const modeRes = await chrome.storage.local.get('feat:auto-login:pendingCaptureMode');
+        const isAutoLoginOcr = modeRes['feat:auto-login:pendingCaptureMode'] === 'ocr';
+
+        if (isAutoLoginOcr) {
+          await chrome.storage.local.remove('feat:auto-login:pendingCaptureMode');
+          await chrome.storage.local.set({
+            'feat:auto-login:pendingOcrCapture': { dataUrl, rect: message.rect, ts: Date.now() },
+            'shell:pendingFeature': 'auto-login',
+          });
+          await reopenFeatureSurface(windowId);
+          return;
+        }
+
         await chrome.storage.local.set({
           'shell:pendingOcrCapture': { dataUrl, rect: message.rect },
           'shell:pendingFeature': 'ocr',
         });
-        const mode = await getLaunchMode();
-        if (mode === 'popup' && typeof chrome.action.openPopup === 'function') {
-          try {
-            await chrome.action.openPopup({ windowId });
-            return;
-          } catch {
-            // Fallback to centered window if openPopup is blocked without user gesture
-          }
-        }
-        await openCenteredWindow();
+        await reopenFeatureSurface(windowId);
       } catch {
         // Non-fatal
       }

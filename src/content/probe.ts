@@ -148,10 +148,32 @@ export function probeRuleTargetInPage(
     }
 
     const pool = exactMatches.length > 0 ? exactMatches : partialMatches;
-    if (pool.length === 0) return null;
+    if (pool.length > 0) {
+      const signedInPreferred = pool.find((el) => (el.textContent || '').toLowerCase().includes('signed in'));
+      return signedInPreferred ?? pool[0];
+    }
 
-    const signedInPreferred = pool.find((el) => (el.textContent || '').toLowerCase().includes('signed in'));
-    return signedInPreferred ?? pool[0];
+    // Fallback: non-semantic clickable elements (e.g. <span>, <div data-url>, <div onclick>)
+    const textElements = Array.from(document.querySelectorAll('span, div, p, li')).filter(
+      (el) =>
+        isVisible(el) &&
+        !isDisabled(el) &&
+        !el.closest('#otherTile') &&
+        el.children.length <= 1 &&
+        getLabel(el).length > 0 &&
+        getLabel(el).length <= 80,
+    );
+
+    for (const pattern of normalizedPatterns) {
+      const exact = textElements.find((el) => getLabel(el).toLowerCase() === pattern);
+      if (exact) return exact as HTMLElement;
+    }
+    for (const pattern of normalizedPatterns) {
+      const partial = textElements.find((el) => getLabel(el).toLowerCase().includes(pattern));
+      if (partial) return partial as HTMLElement;
+    }
+
+    return null;
   };
 
   const resolvedFields: { el: HTMLInputElement | HTMLTextAreaElement; value: string; label: string }[] = [];
