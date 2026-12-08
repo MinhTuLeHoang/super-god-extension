@@ -284,6 +284,38 @@ async function executeMatchedRule(
         step: 'rule-clicked',
         detail: `${clickMode === 'cdp' ? 'CDP' : 'DOM'} clicked "${outcome.label ?? patterns[0] ?? 'target'}" at (${outcome.x}, ${outcome.y})`,
       });
+
+      // Post-click verification & retry for SSR/Next.js pages where HTML renders before JS hydrates
+      const verifyDeadline = Date.now() + Math.min(config.maxWaitMs, 10000);
+      while (Date.now() < verifyDeadline) {
+        await new Promise((r) => setTimeout(r, 800));
+        let tab: chrome.tabs.Tab;
+        try {
+          tab = await chrome.tabs.get(tabId);
+        } catch {
+          break;
+        }
+        if (tab.url !== url || tab.status === 'loading') {
+          break;
+        }
+        const check = await probeOnce(
+          tabId,
+          patterns,
+          rule.customSelector ?? '',
+          Boolean(rule.skipIfPasswordVisible),
+          cleanFields,
+        );
+        if (!check.found || typeof check.x !== 'number' || typeof check.y !== 'number') {
+          break;
+        }
+        const retryMode = await performTrustedClick(tabId, check.x, check.y);
+        await appendLog({
+          timestamp: Date.now(),
+          ruleName: rule.name,
+          step: 'rule-clicked',
+          detail: `Retry ${retryMode === 'cdp' ? 'CDP' : 'DOM'} clicked "${check.label ?? patterns[0] ?? 'target'}" at (${check.x}, ${check.y})`,
+        });
+      }
       return true;
     }
 
