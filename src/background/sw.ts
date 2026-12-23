@@ -5,6 +5,7 @@ import { toggleSearchScreenFloatMenu } from './actions/searchScreen';
 import { attachDebugger, detachDebugger, dispatchCdpClick } from './actions/cdpClick';
 import { startScreenRegionCapture } from './actions/ocrCapture';
 import { initAutoLoginListeners, runAutoLoginForTab } from './actions/autoLogin';
+import { appendDebugLog } from '@/platform/debugLog';
 
 type LaunchMode = 'popup' | 'centered-window' | 'side-panel';
 type ActionHandler = (payload?: unknown) => Promise<SwResponse>;
@@ -123,11 +124,13 @@ async function syncLaunchBehavior(mode?: LaunchMode): Promise<void> {
   }
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener((details) => {
+  void appendDebugLog(['sw', 'lifecycle'], `onInstalled: ${details.reason}`);
   void syncLaunchBehavior();
 });
 
 chrome.runtime.onStartup.addListener(() => {
+  void appendDebugLog(['sw', 'lifecycle'], 'onStartup');
   void syncLaunchBehavior();
 });
 
@@ -140,6 +143,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     const prevMode = (cfgChange.oldValue as { launchMode?: LaunchMode } | undefined)?.launchMode;
     const nextMode = (cfgChange.newValue as { launchMode?: LaunchMode } | undefined)?.launchMode;
     if (prevMode !== nextMode) {
+      void appendDebugLog(['sw', 'settings'], `launchMode changed: ${prevMode ?? 'popup'} -> ${nextMode ?? 'popup'}`);
       void syncLaunchBehavior(nextMode ?? 'popup');
     }
   }

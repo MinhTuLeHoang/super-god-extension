@@ -5,6 +5,7 @@ import type { FeatureComponent, FeatureManifest } from '@/registry/types';
 import { sendSwMessage } from '@/platform/messaging';
 import { closeShellSurface } from '@/platform/closeSurface';
 import { createFeatureStorage } from '@/platform/storage';
+import { appendDebugLog } from '@/platform/debugLog';
 import { ShellIcon } from '@/components/ShellIcon';
 import { Toast } from '@/components/Toast';
 import { CommandPalette } from './palette/CommandPalette';
@@ -96,8 +97,19 @@ export function AppShell() {
           const target = featureRegistry.find((f) => f.id === pendingId);
           if (target) void handleExecute(target);
         }
-        console.info(
-          `[Super God][perf] storage hydrated in ${storageMs.toFixed(1)} ms (total mount: ${(performance.now() - mountStart).toFixed(1)} ms, since nav: ${performance.now().toFixed(1)} ms)`,
+        const totalMountMs = Number((performance.now() - mountStart).toFixed(1));
+        const sinceNavMs = Number(performance.now().toFixed(1));
+        void appendDebugLog(
+          ['app-shell', 'perf'],
+          `storage hydrated in ${storageMs.toFixed(1)} ms (mount: ${totalMountMs} ms)`,
+          {
+            data: {
+              storageMs: Number(storageMs.toFixed(1)),
+              totalMountMs,
+              sinceNavMs,
+              ...(pendingId ? { pendingFeature: pendingId } : {}),
+            },
+          },
         );
       } catch {
         // Fallback for non-extension preview
