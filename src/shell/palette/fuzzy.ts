@@ -26,54 +26,65 @@ function editDistance(a: string, b: string): number {
   const n = b.length;
   if (!m) return n;
   if (!n) return m;
-  let prev: number[] = [];
-  for (let j = 0; j <= n; j++) prev[j] = j;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
   for (let i = 1; i <= m; i++) {
-    const curr = [i];
     for (let j = 1; j <= n; j++) {
-      curr[j] =
-        a[i - 1] === b[j - 1]
-          ? prev[j - 1]
-          : 1 + Math.min(prev[j], curr[j - 1], prev[j - 1]);
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1);
+      }
     }
-    prev = curr;
   }
-  return prev[n];
+  return dp[m][n];
+}
+
+interface ScoreOptions {
+  allowSubsequence: boolean;
+  allowEditDistance: boolean;
 }
 
 /**
  * Typo-tolerant fuzzy score on normalized strings.
- * Combines exact/substring, ordered subsequence, and Damerau-Levenshtein matching.
+ * Combines exact prefix/word-start/substring, optional ordered subsequence,
+ * and optional Damerau-Levenshtein matching.
  */
-function scoreText(q: string, rawTarget: string): number {
+function scoreText(q: string, rawTarget: string, opts: ScoreOptions): number {
   if (!q) return 1;
   const t = normalizeText(rawTarget);
   if (!t) return 0;
 
-  // 1. Exact prefix or substring match
+  // 1. Exact prefix, word-start, or substring match
   const exactIdx = t.indexOf(q);
   if (exactIdx === 0) return 100 + q.length;
-  if (exactIdx > 0) return 60 + q.length - exactIdx * 0.2;
-
-  // 2. Ordered subsequence match (e.g. "qn" -> "quick note")
-  let qi = 0;
-  let seqScore = 0;
-  let consecutive = 0;
-
-  for (let ti = 0; ti < t.length && qi < q.length; ti++) {
-    if (t[ti] === q[qi]) {
-      consecutive += 1;
-      seqScore += 5 + consecutive * 3;
-      qi++;
-    } else {
-      consecutive = 0;
-    }
+  if (exactIdx > 0) {
+    const isWordStart = t[exactIdx - 1] === ' ';
+    return (isWordStart ? 80 : 60) + q.length - exactIdx * 0.2;
   }
 
-  if (qi === q.length) return seqScore;
+  // 2. Ordered subsequence match (e.g. "qn" -> "quick note")
+  if (opts.allowSubsequence) {
+    let qi = 0;
+    let seqScore = 0;
+    let consecutive = 0;
+
+    for (let ti = 0; ti < t.length && qi < q.length; ti++) {
+      if (t[ti] === q[qi]) {
+        consecutive += 1;
+        seqScore += 5 + consecutive * 3;
+        qi++;
+      } else {
+        consecutive = 0;
+      }
+    }
+
+    if (qi === q.length) return seqScore;
+  }
 
   // 3. Typo-tolerant edit distance match against full target or individual words
-  if (q.length < 3) return 0;
+  if (!opts.allowEditDistance || q.length < 3) return 0;
 
   const maxDist = q.length < 5 ? 1 : 2;
   let bestScore = 0;
@@ -108,11 +119,17 @@ export function filterAndRankFeatures(
 
     let matchScore = 1;
     if (query) {
-      const titleScore = scoreText(query, item.title) * 2;
-      const subScore = scoreText(query, item.subtitle);
+      const titleScore =
+        scoreText(query, item.title, { allowSubsequence: true, allowEditDistance: true }) * 2;
+      const subScore =
+        query.length >= 2
+          ? scoreText(query, item.subtitle, { allowSubsequence: false, allowEditDistance: false }) *
+            0.8
+          : 0;
       let kwScore = 0;
       for (const kw of item.keywords) {
-        const s = scoreText(query, kw) * 1.4;
+        const s =
+          scoreText(query, kw, { allowSubsequence: false, allowEditDistance: true }) * 1.4;
         if (s > kwScore) kwScore = s;
       }
       matchScore = Math.max(titleScore, subScore, kwScore);
@@ -121,7 +138,9 @@ export function filterAndRankFeatures(
 
     const freq = frecencyMap[item.id];
     const recencyHours = freq ? Math.max(1, (now - freq.lastUsed) / 3_600_000) : 9999;
-    const frecencyBoost = freq ? freq.count * 4 + 20 / recencyHours : 0;
+    const rawFrecency = freq ? Math.log1p(freq.count) * 4 + 6 / recencyHours : 0;
+    // Cap frecency during search so usage history only breaks ties instead of outranking exact matches
+    const frecencyBoost = query ? Math.min(18, rawFrecency) : rawFrecency;
     const pinBoost = !query && pinnedSet.has(item.id) ? 500 : 0;
 
     scored.push({

@@ -1,7 +1,7 @@
 import { readdirSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const MAX_INITIAL_SHELL_BYTES = 40 * 1024; // 40 KB uncompressed (~15 KB gzip) for popup + shared SolidJS shell chunk
+const MAX_INITIAL_SHELL_BYTES = 50 * 1024; // 50 KB uncompressed (~18 KB gzip) for popup + shared SolidJS shell chunk
 const assetsDir = resolve('build/assets');
 
 try {

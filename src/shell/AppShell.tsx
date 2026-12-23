@@ -47,20 +47,6 @@ export function AppShell() {
   const [settings, setSettings] = createSignal<ShellSettings>(DEFAULT_SHELL_SETTINGS);
 
   let toastTimer: number | undefined;
-  let targetNormalWindowId: number | undefined;
-
-  const refreshNormalWindowId = async () => {
-    if (typeof chrome !== 'undefined' && chrome.windows?.getLastFocused) {
-      try {
-        const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
-        if (win?.id !== undefined) {
-          targetNormalWindowId = win.id;
-        }
-      } catch {
-        // Ignore in non-extension preview
-      }
-    }
-  };
 
   const handleStorageChange = (
     changes: Record<string, chrome.storage.StorageChange>,
@@ -79,24 +65,51 @@ export function AppShell() {
   const storageEvents = typeof chrome !== 'undefined' ? chrome.storage?.onChanged : undefined;
 
   onMount(async () => {
-    const [prefs, savedSettings] = await Promise.all([
-      loadShellPrefs(),
-      settingsStorage.get<Partial<ShellSettings>>('config', {}),
-      refreshNormalWindowId(),
-    ]);
-    setFrecency(prefs.frecency);
-    setPinned(prefs.pinned);
-    setSettings({ ...DEFAULT_SHELL_SETTINGS, ...savedSettings });
+    const mountStart = performance.now();
     storageEvents?.addListener(handleStorageChange);
 
     if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-      const pendingRes = await chrome.storage.local.get('shell:pendingFeature');
-      const pendingId = pendingRes['shell:pendingFeature'] as string | undefined;
-      if (pendingId) {
-        await chrome.storage.local.remove('shell:pendingFeature');
-        const target = featureRegistry.find((f) => f.id === pendingId);
-        if (target) void handleExecute(target);
+      try {
+        const res = await chrome.storage.local.get([
+          'shell:frecency',
+          'shell:pinned',
+          'feat:settings:config',
+          'shell:pendingFeature',
+        ]);
+        const storageMs = performance.now() - mountStart;
+        if (res['shell:frecency']) {
+          setFrecency(res['shell:frecency'] as FrecencyMap);
+        }
+        if (Array.isArray(res['shell:pinned'])) {
+          setPinned(res['shell:pinned'] as string[]);
+        }
+        if (res['feat:settings:config']) {
+          setSettings({
+            ...DEFAULT_SHELL_SETTINGS,
+            ...(res['feat:settings:config'] as Partial<ShellSettings>),
+          });
+        }
+
+        const pendingId = res['shell:pendingFeature'] as string | undefined;
+        if (pendingId) {
+          void chrome.storage.local.remove('shell:pendingFeature');
+          const target = featureRegistry.find((f) => f.id === pendingId);
+          if (target) void handleExecute(target);
+        }
+        console.info(
+          `[Super God][perf] storage hydrated in ${storageMs.toFixed(1)} ms (total mount: ${(performance.now() - mountStart).toFixed(1)} ms, since nav: ${performance.now().toFixed(1)} ms)`,
+        );
+      } catch {
+        // Fallback for non-extension preview
       }
+    } else {
+      const [prefs, savedSettings] = await Promise.all([
+        loadShellPrefs(),
+        settingsStorage.get<Partial<ShellSettings>>('config', {}),
+      ]);
+      setFrecency(prefs.frecency);
+      setPinned(prefs.pinned);
+      setSettings({ ...DEFAULT_SHELL_SETTINGS, ...savedSettings });
     }
   });
 
@@ -152,11 +165,8 @@ export function AppShell() {
         // Write pending feature without awaiting so chrome.sidePanel.open keeps the user gesture
         void chrome.storage.local.set({ 'shell:pendingSidePanelFeature': feature.id });
 
-        let windowId = targetNormalWindowId;
-        if (windowId === undefined) {
-          const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
-          windowId = win?.id;
-        }
+        const win = await chrome.windows.getLastFocused({ windowTypes: ['normal'] });
+        const windowId = win?.id;
 
         if (windowId !== undefined) {
           await chrome.sidePanel.open({ windowId });

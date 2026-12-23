@@ -67,6 +67,7 @@ export function CommandPalette(props: CommandPaletteProps) {
       if (query()) {
         e.preventDefault();
         setQuery('');
+        setSelectedIndex(0);
         return;
       }
       closeShellSurface();
@@ -112,12 +113,11 @@ export function CommandPalette(props: CommandPaletteProps) {
               return (
                 <button
                   type="button"
-                  onMouseEnter={() => setSelectedIndex(index())}
                   onClick={() => props.onExecute(item)}
                   class={`mb-1 flex w-full cursor-pointer items-center gap-3 rounded-lg border px-2.5 py-2 text-left transition-colors ${
                     isSelected()
                       ? 'border-[#00f3ff]/40 bg-[#172033]'
-                      : 'border-transparent bg-transparent hover:bg-white/[0.03]'
+                      : 'border-transparent bg-transparent hover:border-white/[0.08] hover:bg-white/[0.04]'
                   }`}
                 >
                   <div

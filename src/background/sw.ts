@@ -123,15 +123,25 @@ async function syncLaunchBehavior(mode?: LaunchMode): Promise<void> {
   }
 }
 
-void syncLaunchBehavior();
+chrome.runtime.onInstalled.addListener(() => {
+  void syncLaunchBehavior();
+});
+
+chrome.runtime.onStartup.addListener(() => {
+  void syncLaunchBehavior();
+});
+
 initAutoLoginListeners();
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'local') return;
   const cfgChange = changes[SETTINGS_CONFIG_KEY];
   if (cfgChange) {
-    const nextCfg = cfgChange.newValue as { launchMode?: LaunchMode } | undefined;
-    void syncLaunchBehavior(nextCfg?.launchMode ?? 'popup');
+    const prevMode = (cfgChange.oldValue as { launchMode?: LaunchMode } | undefined)?.launchMode;
+    const nextMode = (cfgChange.newValue as { launchMode?: LaunchMode } | undefined)?.launchMode;
+    if (prevMode !== nextMode) {
+      void syncLaunchBehavior(nextMode ?? 'popup');
+    }
   }
 });
 
