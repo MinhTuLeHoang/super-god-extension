@@ -1,4 +1,5 @@
 import { render } from 'solid-js/web';
+import { appendDebugLog } from '@/platform/debugLog';
 import './styles/app.css';
 import { AppShell } from './AppShell';
 
@@ -11,5 +12,9 @@ if (new URLSearchParams(window.location.search).get('mode') === 'overlay') {
 const root = document.getElementById('root');
 if (root) {
   render(() => <AppShell />, root);
-  console.info(`[Super God][perf] popup shell rendered in ${(performance.now() - t0).toFixed(1)} ms`);
+  const renderMs = Number((performance.now() - t0).toFixed(1));
+  const sinceNavMs = Number(performance.now().toFixed(1));
+  void appendDebugLog(['popup', 'perf'], `popup shell rendered in ${renderMs} ms`, {
+    data: { renderMs, sinceNavMs },
+  });
 }

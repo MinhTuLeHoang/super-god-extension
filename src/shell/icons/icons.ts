@@ -16,6 +16,7 @@ export const ICON_PATHS: Record<string, string> = {
   cursor: 'M4 4l7.07 17 2.51-7.39L21 11.07z',
   qr: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM18 18h3v3h-3zM18 14h3v1h-3zM14 18h1v3h-1z',
   ocr: 'M4 7V4h3M20 7V4h-3M4 17v3h3M20 17v3h-3M7 12h10',
+  bug: 'M8 2l1.88 1.88M14.12 3.88L16 2M9 7.13v-1a3 3 0 1 1 6 0v1M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6zM12 20v-9M6.53 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M20.97 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4',
 };
 
 export function getIconPath(name: string): string {
