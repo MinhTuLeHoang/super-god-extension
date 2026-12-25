@@ -48,7 +48,6 @@ export default defineConfig({
     outDir: '../build',
     target: 'es2022',
     minify: 'esbuild',
-    modulePreload: false,
     rollupOptions: {
       input: {
         popup: './src/shell/popup.html',

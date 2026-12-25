@@ -1,6 +1,7 @@
-import { For, Show, createEffect, createMemo, createSignal, onMount } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import type { FeatureManifest } from '@/registry/types';
 import { closeShellSurface } from '@/platform/closeSurface';
+import { appendDebugLog } from '@/platform/debugLog';
 import { ShellIcon } from '@/components/ShellIcon';
 import { filterAndRankFeatures } from './fuzzy';
 import type { FrecencyMap } from './frecency';
@@ -19,7 +20,16 @@ export function CommandPalette(props: CommandPaletteProps) {
   const [selectedIndex, setSelectedIndex] = createSignal(0);
 
   onMount(() => {
-    inputRef.focus();
+    const rafId = requestAnimationFrame(() => {
+      const focusStart = performance.now();
+      inputRef?.focus();
+      const focusMs = Number((performance.now() - focusStart).toFixed(1));
+      const sinceNavMs = Number(performance.now().toFixed(1));
+      appendDebugLog(['popup', 'perf'], `palette input focused in ${focusMs} ms`, {
+        data: { focusMs, sinceNavMs },
+      });
+    });
+    onCleanup(() => cancelAnimationFrame(rafId));
   });
 
   const filtered = createMemo(() =>
