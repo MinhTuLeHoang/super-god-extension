@@ -6,6 +6,7 @@ import {
   type DebugLogLevel,
   type DebugLogStore,
   clearDebugLogs,
+  flushDebugLogs,
   loadDebugLogs,
 } from '@/platform/debugLog';
 import { useEscapeKey } from '@/platform/useEscapeKey';
@@ -47,6 +48,7 @@ export default function DebugLogsView(props: FeatureViewProps) {
 
   const refresh = async () => {
     setLoading(true);
+    await flushDebugLogs();
     const next = await loadDebugLogs();
     setStore(next);
     setLoading(false);

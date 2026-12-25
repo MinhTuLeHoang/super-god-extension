@@ -65,68 +65,73 @@ export function AppShell() {
 
   const storageEvents = typeof chrome !== 'undefined' ? chrome.storage?.onChanged : undefined;
 
-  onMount(async () => {
-    const mountStart = performance.now();
-    storageEvents?.addListener(handleStorageChange);
+  onMount(() => {
+    const rafId = requestAnimationFrame(() => {
+      void (async () => {
+        const mountStart = performance.now();
+        storageEvents?.addListener(handleStorageChange);
 
-    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
-      try {
-        const res = await chrome.storage.local.get([
-          'shell:frecency',
-          'shell:pinned',
-          'feat:settings:config',
-          'shell:pendingFeature',
-        ]);
-        const storageMs = performance.now() - mountStart;
-        if (res['shell:frecency']) {
-          setFrecency(res['shell:frecency'] as FrecencyMap);
-        }
-        if (Array.isArray(res['shell:pinned'])) {
-          setPinned(res['shell:pinned'] as string[]);
-        }
-        if (res['feat:settings:config']) {
-          setSettings({
-            ...DEFAULT_SHELL_SETTINGS,
-            ...(res['feat:settings:config'] as Partial<ShellSettings>),
-          });
-        }
+        if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+          try {
+            const res = await chrome.storage.local.get([
+              'shell:frecency',
+              'shell:pinned',
+              'feat:settings:config',
+              'shell:pendingFeature',
+            ]);
+            const storageMs = performance.now() - mountStart;
+            if (res['shell:frecency']) {
+              setFrecency(res['shell:frecency'] as FrecencyMap);
+            }
+            if (Array.isArray(res['shell:pinned'])) {
+              setPinned(res['shell:pinned'] as string[]);
+            }
+            if (res['feat:settings:config']) {
+              setSettings({
+                ...DEFAULT_SHELL_SETTINGS,
+                ...(res['feat:settings:config'] as Partial<ShellSettings>),
+              });
+            }
 
-        const pendingId = res['shell:pendingFeature'] as string | undefined;
-        if (pendingId) {
-          void chrome.storage.local.remove('shell:pendingFeature');
-          const target = featureRegistry.find((f) => f.id === pendingId);
-          if (target) void handleExecute(target);
+            const pendingId = res['shell:pendingFeature'] as string | undefined;
+            if (pendingId) {
+              void chrome.storage.local.remove('shell:pendingFeature');
+              const target = featureRegistry.find((f) => f.id === pendingId);
+              if (target) void handleExecute(target);
+            }
+            const totalMountMs = Number((performance.now() - mountStart).toFixed(1));
+            const sinceNavMs = Number(performance.now().toFixed(1));
+            appendDebugLog(
+              ['app-shell', 'perf'],
+              `storage hydrated in ${storageMs.toFixed(1)} ms (mount: ${totalMountMs} ms)`,
+              {
+                data: {
+                  storageMs: Number(storageMs.toFixed(1)),
+                  totalMountMs,
+                  sinceNavMs,
+                  ...(pendingId ? { pendingFeature: pendingId } : {}),
+                },
+              },
+            );
+          } catch {
+            // Fallback for non-extension preview
+          }
+        } else {
+          const [prefs, savedSettings] = await Promise.all([
+            loadShellPrefs(),
+            settingsStorage.get<Partial<ShellSettings>>('config', {}),
+          ]);
+          setFrecency(prefs.frecency);
+          setPinned(prefs.pinned);
+          setSettings({ ...DEFAULT_SHELL_SETTINGS, ...savedSettings });
         }
-        const totalMountMs = Number((performance.now() - mountStart).toFixed(1));
-        const sinceNavMs = Number(performance.now().toFixed(1));
-        void appendDebugLog(
-          ['app-shell', 'perf'],
-          `storage hydrated in ${storageMs.toFixed(1)} ms (mount: ${totalMountMs} ms)`,
-          {
-            data: {
-              storageMs: Number(storageMs.toFixed(1)),
-              totalMountMs,
-              sinceNavMs,
-              ...(pendingId ? { pendingFeature: pendingId } : {}),
-            },
-          },
-        );
-      } catch {
-        // Fallback for non-extension preview
-      }
-    } else {
-      const [prefs, savedSettings] = await Promise.all([
-        loadShellPrefs(),
-        settingsStorage.get<Partial<ShellSettings>>('config', {}),
-      ]);
-      setFrecency(prefs.frecency);
-      setPinned(prefs.pinned);
-      setSettings({ ...DEFAULT_SHELL_SETTINGS, ...savedSettings });
-    }
-  });
+      })();
+    });
 
-  onCleanup(() => {
-    storageEvents?.removeListener(handleStorageChange);
+    onCleanup(() => {
+      cancelAnimationFrame(rafId);
+      storageEvents?.removeListener(handleStorageChange);
+    });
   });
 
   const notify = (message: string, type: 'info' | 'success' | 'error' = 'info') => {

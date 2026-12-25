@@ -1,5 +1,6 @@
 export const DEBUG_LOGS_KEY = 'debug:logs';
 const MAX_LOGS_PER_TAG = 100;
+const FLUSH_DELAY_MS = 300;
 
 export type DebugLogLevel = 'info' | 'warn' | 'error';
 
@@ -17,7 +18,15 @@ export interface DebugLogOptions {
   data?: unknown;
 }
 
-// Serialize writes so rapid log calls across tags never clobber each other.
+interface PendingLog {
+  tags: string[];
+  entry: DebugLogEntry;
+}
+
+// Buffer in RAM so logging during startup is a pure array push and never waits on storage warmup.
+let pendingQueue: PendingLog[] = [];
+let flushTimer: ReturnType<typeof setTimeout> | undefined;
+let flushListenersBound = false;
 let writeChain: Promise<void> = Promise.resolve();
 
 function hasChromeStorage(): boolean {
@@ -50,32 +59,44 @@ async function saveDebugLogs(store: DebugLogStore): Promise<void> {
   }
 }
 
-/**
- * Persists a log entry under one or more tags in local storage.
- * Writes are serialized and capped per tag to prevent unbounded growth.
- */
-export function appendDebugLog(
-  tags: string | string[],
-  message: string,
-  options?: DebugLogOptions,
-): Promise<void> {
-  const tagList = [...new Set((Array.isArray(tags) ? tags : [tags]).map((t) => t.trim()).filter(Boolean))];
-  if (tagList.length === 0) return Promise.resolve();
+function bindFlushListeners(): void {
+  if (flushListenersBound || typeof window === 'undefined') return;
+  flushListenersBound = true;
+  window.addEventListener('pagehide', () => {
+    void flushDebugLogs();
+  });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        void flushDebugLogs();
+      }
+    });
+  }
+}
 
-  const entry: DebugLogEntry = {
-    ts: Date.now(),
-    level: options?.level ?? 'info',
-    message,
-    ...(options?.data !== undefined ? { data: options.data } : {}),
-  };
+/**
+ * Flushes all buffered logs to storage in a single serialized read/merge/write cycle.
+ */
+export function flushDebugLogs(): Promise<void> {
+  if (flushTimer !== undefined) {
+    clearTimeout(flushTimer);
+    flushTimer = undefined;
+  }
+  if (pendingQueue.length === 0) return writeChain;
+
+  const batch = pendingQueue;
+  pendingQueue = [];
 
   writeChain = writeChain
     .then(async () => {
       const store = await loadDebugLogs();
-      for (const tag of tagList) {
-        const list = Array.isArray(store[tag]) ? store[tag] : [];
-        const next = [...list, entry];
-        store[tag] = next.length > MAX_LOGS_PER_TAG ? next.slice(next.length - MAX_LOGS_PER_TAG) : next;
+      for (const item of batch) {
+        for (const tag of item.tags) {
+          const list = Array.isArray(store[tag]) ? store[tag] : [];
+          const next = [...list, item.entry];
+          store[tag] =
+            next.length > MAX_LOGS_PER_TAG ? next.slice(next.length - MAX_LOGS_PER_TAG) : next;
+        }
       }
       await saveDebugLogs(store);
     })
@@ -86,7 +107,44 @@ export function appendDebugLog(
   return writeChain;
 }
 
+function scheduleFlush(): void {
+  bindFlushListeners();
+  if (flushTimer !== undefined) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = undefined;
+    void flushDebugLogs();
+  }, FLUSH_DELAY_MS);
+}
+
+/**
+ * Enqueues a log entry under one or more tags in memory and schedules a batched async flush.
+ * Never triggers storage IPC synchronously on the caller's path.
+ */
+export function appendDebugLog(
+  tags: string | string[],
+  message: string,
+  options?: DebugLogOptions,
+): void {
+  const tagList = [
+    ...new Set((Array.isArray(tags) ? tags : [tags]).map((t) => t.trim()).filter(Boolean)),
+  ];
+  if (tagList.length === 0) return;
+
+  pendingQueue.push({
+    tags: tagList,
+    entry: {
+      ts: Date.now(),
+      level: options?.level ?? 'info',
+      message,
+      ...(options?.data !== undefined ? { data: options.data } : {}),
+    },
+  });
+
+  scheduleFlush();
+}
+
 export async function clearDebugLogs(tag?: string): Promise<DebugLogStore> {
+  await flushDebugLogs();
   let nextStore: DebugLogStore = {};
   writeChain = writeChain
     .then(async () => {
