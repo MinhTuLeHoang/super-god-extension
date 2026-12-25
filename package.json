@@ -14,6 +14,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build --emptyOutDir && node scripts/check-budget.mjs",
     "lint": "eslint .",
+    "test": "node --experimental-strip-types --test tests/*.test.ts",
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "new-feature": "node scripts/new-feature.mjs",
